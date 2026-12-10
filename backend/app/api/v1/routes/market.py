@@ -26,21 +26,31 @@ router = APIRouter(prefix="/market", tags=["Market Intelligence & Forecasting"])
 @router.get("/states")
 def get_geography_hierarchy(db: Session = Depends(get_db)):
     states = db.query(State).order_by(State.name.asc()).all()
-    cities = db.query(City).order_by(City.is_pilot.desc(), City.name.asc()).all()
+    state_by_id = {s.id: s for s in states}
+    cities = db.query(City).order_by(City.is_pilot.desc(), City.data_coverage_score.desc(), City.name.asc()).all()
     localities = db.query(Locality).order_by(Locality.name.asc()).all()
+    loc_counts = dict(db.query(Locality.city_id, func.count(Locality.id)).group_by(Locality.city_id).all())
     return {
         "states": [{"id": s.id, "name": s.name, "code": s.code, "region": s.region} for s in states],
         "cities": [
             {
                 "id": c.id,
                 "state_id": c.state_id,
+                "state_name": state_by_id[c.state_id].name if c.state_id in state_by_id else None,
+                "state_code": state_by_id[c.state_id].code if c.state_id in state_by_id else None,
                 "name": c.name,
+                "region": c.region,
+                "city_group": c.city_group,
                 "tier": c.tier,
                 "latitude": c.latitude,
                 "longitude": c.longitude,
                 "is_pilot": c.is_pilot,
                 "data_availability_status": c.data_availability_status,
                 "data_coverage_score": c.data_coverage_score,
+                "forecast_available": c.forecast_available,
+                "last_data_update_at": c.last_data_update_at.isoformat() if c.last_data_update_at else None,
+                "boundary_geojson": c.boundary_geojson,
+                "locality_count": int(loc_counts.get(c.id, 0)),
             }
             for c in cities
         ],
@@ -56,8 +66,59 @@ def get_geography_hierarchy(db: Session = Depends(get_db)):
                 "data_availability_status": l.data_availability_status,
                 "data_coverage_score": l.data_coverage_score,
                 "median_price_sqft_inr": l.median_price_sqft_inr,
+                "last_data_update_at": l.last_data_update_at.isoformat() if l.last_data_update_at else None,
+                "boundary_geojson": l.boundary_geojson,
             }
             for l in localities
+        ],
+    }
+
+
+@router.get("/cities")
+def list_cities(
+    q: Optional[str] = Query(default=None),
+    state_id: Optional[int] = Query(default=None),
+    region: Optional[str] = Query(default=None),
+    city_group: Optional[str] = Query(default=None),
+    status: Optional[str] = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    query = db.query(City, State).join(State, City.state_id == State.id)
+    if state_id:
+        query = query.filter(City.state_id == state_id)
+    if region:
+        query = query.filter(City.region.ilike(region))
+    if city_group:
+        query = query.filter(City.city_group == city_group)
+    if status:
+        query = query.filter(City.data_availability_status == status)
+    if q:
+        query = query.filter(City.name.ilike(f"%{q}%") | State.name.ilike(f"%{q}%"))
+
+    loc_counts = dict(db.query(Locality.city_id, func.count(Locality.id)).group_by(Locality.city_id).all())
+    rows = query.order_by(City.is_pilot.desc(), City.data_coverage_score.desc(), City.name.asc()).all()
+    return {
+        "total": len(rows),
+        "items": [
+            {
+                "id": c.id,
+                "state_id": c.state_id,
+                "state_name": s.name,
+                "state_code": s.code,
+                "name": c.name,
+                "region": c.region,
+                "city_group": c.city_group,
+                "tier": c.tier,
+                "latitude": c.latitude,
+                "longitude": c.longitude,
+                "is_pilot": c.is_pilot,
+                "data_availability_status": c.data_availability_status,
+                "data_coverage_score": c.data_coverage_score,
+                "forecast_available": c.forecast_available,
+                "last_data_update_at": c.last_data_update_at.isoformat() if c.last_data_update_at else None,
+                "locality_count": int(loc_counts.get(c.id, 0)),
+            }
+            for c, s in rows
         ],
     }
 

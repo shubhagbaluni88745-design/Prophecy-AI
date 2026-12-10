@@ -38,7 +38,11 @@ def list_localities(
     if state_id:
         query = query.filter(City.state_id == state_id)
     if q:
-        query = query.filter(Locality.name.ilike(f"%{q}%") | City.name.ilike(f"%{q}%"))
+        query = query.filter(
+            Locality.name.ilike(f"%{q}%")
+            | City.name.ilike(f"%{q}%")
+            | Locality.pin_code.ilike(f"%{q}%")
+        )
 
     total = query.count()
     items = query.order_by(City.is_pilot.desc(), Locality.name.asc()).offset((page - 1) * page_size).limit(page_size).all()
@@ -61,6 +65,8 @@ def list_localities(
                 "data_availability_status": l.data_availability_status,
                 "data_coverage_score": l.data_coverage_score,
                 "median_price_sqft_inr": l.median_price_sqft_inr,
+                "last_data_update_at": l.last_data_update_at.isoformat() if l.last_data_update_at else None,
+                "boundary_geojson": l.boundary_geojson,
             }
             for l, c, s in items
         ],
@@ -136,6 +142,8 @@ def get_locality_detail(locality_id: int, db: Session = Depends(get_db)):
             "data_availability_status": loc.data_availability_status,
             "data_coverage_score": loc.data_coverage_score,
             "median_price_sqft_inr": loc.median_price_sqft_inr,
+            "last_data_update_at": loc.last_data_update_at.isoformat() if loc.last_data_update_at else None,
+            "boundary_geojson": loc.boundary_geojson,
             "latest_collection_timestamp": latest_ts.isoformat() if latest_ts else None,
         },
         "historical_trend": list(trend_map.values()),

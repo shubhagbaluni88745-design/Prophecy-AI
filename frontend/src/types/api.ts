@@ -29,13 +29,21 @@ export interface StateItem {
 export interface CityItem {
   id: number;
   state_id: number;
+  state_name?: string | null;
+  state_code?: string | null;
   name: string;
+  region?: string;
+  city_group?: string;
   tier: string;
   latitude: number;
   longitude: number;
   is_pilot: boolean;
   data_availability_status: string;
   data_coverage_score: number;
+  forecast_available?: boolean;
+  last_data_update_at?: string | null;
+  boundary_geojson?: GeoJSON.GeoJsonObject | null;
+  locality_count?: number;
 }
 
 export interface LocalityItem {
@@ -52,6 +60,8 @@ export interface LocalityItem {
   data_availability_status: string;
   data_coverage_score: number;
   median_price_sqft_inr: number | null;
+  last_data_update_at?: string | null;
+  boundary_geojson?: GeoJSON.GeoJsonObject | null;
 }
 
 export interface GeoHierarchy {

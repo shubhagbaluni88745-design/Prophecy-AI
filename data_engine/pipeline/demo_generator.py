@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List
 
 import numpy as np
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import get_settings
@@ -53,6 +54,7 @@ def seed_geography_and_sources(db: Session) -> Dict[str, int]:
         state_map[s["code"]] = existing
 
     city_map: Dict[str, City] = {}
+    new_cities = 0
     for c in INDIA_CITIES:
         st = state_map[c["state_code"]]
         existing = db.query(City).filter(City.state_id == st.id, City.name == c["name"]).first()
@@ -60,15 +62,34 @@ def seed_geography_and_sources(db: Session) -> Dict[str, int]:
             existing = City(
                 state_id=st.id,
                 name=c["name"],
+                region=c["region"],
+                city_group=c["city_group"],
                 tier=c["tier"],
                 latitude=c["lat"],
                 longitude=c["lon"],
                 is_pilot=c["is_pilot"],
                 data_availability_status=c["status"],
                 data_coverage_score=c["coverage"],
+                forecast_available=c["forecast_available"],
             )
             db.add(existing)
             db.flush()
+            new_cities += 1
+        else:
+            existing.region = c["region"]
+            existing.city_group = c["city_group"]
+            existing.tier = c["tier"]
+            existing.is_pilot = c["is_pilot"]
+            existing.data_availability_status = c["status"]
+            existing.data_coverage_score = c["coverage"]
+            existing.forecast_available = c["forecast_available"]
+            last_ts = (
+                db.query(func.max(MarketObservation.collection_timestamp))
+                .filter(MarketObservation.city_id == existing.id)
+                .scalar()
+            )
+            if last_ts is not None:
+                existing.last_data_update_at = last_ts
         city_map[c["name"]] = existing
 
     loc_count = 0
@@ -90,6 +111,16 @@ def seed_geography_and_sources(db: Session) -> Dict[str, int]:
             )
             db.add(existing)
             loc_count += 1
+        else:
+            existing.data_availability_status = loc["status"]
+            existing.data_coverage_score = loc["coverage"]
+            last_loc_ts = (
+                db.query(func.max(MarketObservation.collection_timestamp))
+                .filter(MarketObservation.locality_id == existing.id)
+                .scalar()
+            )
+            if last_loc_ts is not None:
+                existing.last_data_update_at = last_loc_ts
 
     # Register honest external connectors
     now = datetime.now(timezone.utc)
@@ -161,7 +192,7 @@ def seed_geography_and_sources(db: Session) -> Dict[str, int]:
         )
 
     db.commit()
-    return {"states": len(state_map), "cities": len(city_map), "new_localities": loc_count}
+    return {"states": len(state_map), "cities": len(city_map), "new_cities": new_cities, "new_localities": loc_count}
 
 
 def seed_synthetic_demo_data(db: Session) -> Dict[str, int]:
@@ -313,7 +344,7 @@ def seed_synthetic_demo_data(db: Session) -> Dict[str, int]:
         for loc in localities
         if loc.city_id in cities_by_id
         and cities_by_id[loc.city_id].is_pilot
-        and meta_by_name.get(loc.name, {}).get("status") == "synthetic_demo"
+        and meta_by_name.get(loc.name, {}).get("status") in {"synthetic_demo", "demonstration_data_only"}
     ]
 
     prop_types = ["apartment", "builder_floor", "independent_house", "villa"]
@@ -636,6 +667,14 @@ def seed_synthetic_demo_data(db: Session) -> Dict[str, int]:
             content_hash=hashlib.sha256(b"prophecy-system-rss-notice").hexdigest(),
         )
     )
+
+    # Update freshness timestamps on cities and localities that actually received observations
+    for loc in localities:
+        if loc.name in meta_by_name:
+            loc.last_data_update_at = now
+    for city in cities.values():
+        if city.data_availability_status in {"demonstration_data_only", "partial_data_available", "verified_data_available"}:
+            city.last_data_update_at = now
 
     db.commit()
     return {

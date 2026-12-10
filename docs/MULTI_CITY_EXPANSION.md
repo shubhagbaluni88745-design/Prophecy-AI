@@ -85,9 +85,9 @@ Cities are grouped by rollout phase and region. Every city carries an explicit `
 
 - **Milestone 0 — Project Audit and Implementation Plan (`COMPLETE`)**
   - Full codebase, database, ML, map, and Git audit; create `docs/MULTI_CITY_EXPANSION.md` and `docs/IMPLEMENTATION_STATUS.md`.
-- **Milestone 1 — Multi-City and Geographical Data Architecture (`NEXT`)**
-  - Expand `india_geo.py` to all 16 States/UTs and 27 cities (Groups A, B, C) with accurate coordinates, Alembic schema migration for standardized availability statuses, `forecast_available`, `last_data_update_at`, `boundary_geojson`, and `region` grouping; update `/api/v1/market/states` and `/api/v1/localities` with coverage badges and PIN/region filtering; isolate pytest artifacts to temp directories and resolve `README.md` conflict markers.
-- **Milestone 2 — Interactive Locality Explorer & Searchable City Selector**
+- **Milestone 1 — Multi-City and Geographical Data Architecture (`COMPLETE`)**
+  - Expanded `india_geo.py` to 16 States/UTs and 27 cities (Groups A, B, C) with real coordinates, Alembic migration `25179cb51965` for standardized availability statuses, `region`, `city_group`, `forecast_available`, `last_data_update_at`, `boundary_geojson`, and `property_segment`; added `/api/v1/market/cities` and PIN-code search; isolated pytest artifacts to temp directories and resolved `README.md` conflict markers.
+- **Milestone 2 — Interactive Locality Explorer & Searchable City Selector (`NEXT`)**
   - Searchable city selector grouped by state/region with coverage badges, city-switching map fly-to, synchronized filters (residential/commercial, category, price range, infra proximity, validated growth), enriched locality panel (rental indicators where available / honest unavailable flags, source freshness), and preserved Street/Satellite switcher.
 - **Milestone 3 — Locality Comparison Engine (Up to 3 Cross-City Localities)**
   - Dedicated 3-locality cross-city comparison endpoint & UI view comparing asking vs registered prices, historical curves, rental yield (where supported), property counts, infra access, freshness, and explicit incomparability warnings.
