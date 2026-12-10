@@ -1,6 +1,6 @@
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import desc, func
 from sqlalchemy.orm import Session
 
@@ -17,9 +17,15 @@ from backend.app.db.models import (
     User,
 )
 from backend.app.db.session import get_db
+from backend.app.schemas.api import AnomalyStatusUpdate
 from data_engine.pipeline.ingestion_service import run_connector_sync
 from data_engine.pipeline.trust_report import compute_data_trust_and_provenance_report
 from ml_engine.anomaly.detector import run_anomaly_detection
+from ml_engine.reliability.drift import (
+    evaluate_comprehensive_model_drift,
+    run_drift_alert_scan,
+    update_drift_alert_status,
+)
 from ml_engine.reliability.monitor import evaluate_model_drift_and_health
 from ml_engine.valuation.trainer import train_valuation_models
 
@@ -89,6 +95,67 @@ def get_model_health(
     report["mlflow_tracking_uri"] = settings.MLFLOW_TRACKING_URI
     report["mlflow_experiment_name"] = settings.MLFLOW_EXPERIMENT_NAME
     return report
+
+
+@router.get("/model-drift")
+def get_model_drift(
+    model_id: Optional[int] = Query(default=None, ge=1),
+    city_id: Optional[int] = Query(default=None, ge=1),
+    property_segment: Optional[str] = Query(default=None, pattern="^(residential|commercial)$"),
+    engine_type: Optional[str] = Query(default=None, pattern="^(valuation|forecasting|anomaly)$"),
+    db: Session = Depends(get_db),
+):
+    return evaluate_comprehensive_model_drift(
+        db=db,
+        model_id=model_id,
+        city_id=city_id,
+        property_segment=property_segment,
+        engine_type=engine_type,
+    )
+
+
+@router.post("/drift-scan")
+def trigger_drift_scan(
+    request: Request,
+    model_id: Optional[int] = Query(default=None, ge=1),
+    city_id: Optional[int] = Query(default=None, ge=1),
+    property_segment: Optional[str] = Query(default=None, pattern="^(residential|commercial)$"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("analyst", "admin")),
+):
+    res = run_drift_alert_scan(db, model_id=model_id, city_id=city_id, property_segment=property_segment)
+    record_audit_log(
+        db,
+        request,
+        action="drift_scan",
+        resource="/system/drift-scan",
+        user=current_user,
+        details=f"created={res['alerts_created']}, dedup={res['alerts_deduplicated']}",
+    )
+    return res
+
+
+@router.patch("/drift-alerts/{alert_id}")
+def patch_drift_alert(
+    alert_id: int,
+    payload: AnomalyStatusUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("analyst", "admin")),
+):
+    try:
+        updated = update_drift_alert_status(db, alert_id=alert_id, new_status=payload.status)
+        record_audit_log(
+            db,
+            request,
+            action="acknowledge_drift_alert",
+            resource=f"/system/drift-alerts/{alert_id}",
+            user=current_user,
+            details=f"status={payload.status}",
+        )
+        return updated
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
 
 
 @router.post("/sync")

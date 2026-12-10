@@ -160,7 +160,7 @@ export function App() {
       case "data_reliability":
         return <DataReliabilityModule user={user} />;
       case "model_performance":
-        return <ModelPerformanceModule user={user} />;
+        return <ModelPerformanceModule user={user} geo={geo} />;
       case "settings":
         return <SettingsModule user={user} />;
     }

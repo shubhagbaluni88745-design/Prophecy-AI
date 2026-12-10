@@ -2,8 +2,9 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Play, ShieldCheck, AlertTriangle, Layers, History, MapPin } from "lucide-react";
 import { apiFetch, formatPSF } from "../api/client";
 import { Badge } from "../components/Badge";
+import { DriftMonitoringPanel } from "../components/DriftMonitoringPanel";
 import { StatCard } from "../components/StatCard";
-import type { AuthUser } from "../types/api";
+import type { AuthUser, GeoHierarchy } from "../types/api";
 
 interface EvaluationRecord {
   evaluation_id: number;
@@ -117,14 +118,17 @@ function opStateTone(state?: string): "emerald" | "amber" | "rose" | "slate" {
   return "slate";
 }
 
-export const ModelPerformanceModule: React.FC<{ user: AuthUser | null }> = ({ user }) => {
+export const ModelPerformanceModule: React.FC<{ user: AuthUser | null; geo?: GeoHierarchy | null }> = ({
+  user,
+  geo = null,
+}) => {
   const [data, setData] = useState<ModelHealthResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [training, setTraining] = useState(false);
 
-  const [tab, setTab] = useState<"all" | "valuation" | "forecasting" | "anomaly" | "cities">("all");
+  const [tab, setTab] = useState<"all" | "valuation" | "forecasting" | "anomaly" | "cities" | "drift">("all");
   const [selectedModelId, setSelectedModelId] = useState<number | null>(null);
 
   const load = useCallback(async () => {
@@ -166,7 +170,7 @@ export const ModelPerformanceModule: React.FC<{ user: AuthUser | null }> = ({ us
 
   const modelsList = useMemo(() => {
     const all = data?.models || [];
-    if (tab === "all" || tab === "cities") return all;
+    if (tab === "all" || tab === "cities" || tab === "drift") return all;
     return all.filter((m) => m.engine_type === tab);
   }, [data, tab]);
 
@@ -275,6 +279,7 @@ export const ModelPerformanceModule: React.FC<{ user: AuthUser | null }> = ({ us
           { id: "forecasting", label: "Forecasting (Engine B)" },
           { id: "anomaly", label: "Anomaly Surveillance (Engine C)" },
           { id: "cities", label: `City Availability (${cityCov.length || 27})` },
+          { id: "drift", label: "Drift Monitoring" },
         ].map((t) => (
           <button
             key={t.id}
@@ -291,7 +296,9 @@ export const ModelPerformanceModule: React.FC<{ user: AuthUser | null }> = ({ us
         ))}
       </div>
 
-      {tab === "cities" ? (
+      {tab === "drift" ? (
+        <DriftMonitoringPanel user={user} geo={geo} />
+      ) : tab === "cities" ? (
         <div className="bg-navy-900 border border-slate-800 rounded-lg p-4 space-y-3">
           <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
             <MapPin className="w-4 h-4 text-teal-400" /> City-Wise Model Availability Across All 27 Indian Cities
