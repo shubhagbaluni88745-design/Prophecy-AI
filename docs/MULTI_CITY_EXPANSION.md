@@ -1,0 +1,107 @@
+# PROPHECY AI — India Multi-City Expansion Plan & Architecture
+
+**Created:** 2026-12-10  
+**Scope:** Evolving the existing Delhi NCR pilot architecture into an India-wide, transparent, multi-city real-estate intelligence platform without replacing working modules.
+
+---
+
+## 1. Existing Architecture Assessment
+
+- **Database Schema (`backend/app/db/models.py`):** Already models `State → City → Locality → Property`, with unique constraints `uq_city_state_name` and `uq_locality_city_name`, plus separated tables for `property_listings` (asking), `transactions` (registered), `market_observations`, `market_indices`, `infrastructure_projects`, `predictions`, `model_registry`, `model_evaluations`, `data_sources`, `alerts`, and `users`.
+- **Current Seed Coverage (`data_engine/geography/india_geo.py`):**
+  - **8 States/UTs:** Delhi (NCT), Uttar Pradesh, Haryana, Maharashtra, Karnataka, Telangana, Tamil Nadu, Rajasthan.
+  - **12 Cities:** 5 NCR pilot (`Delhi`, `Noida`, `Greater Noida`, `Ghaziabad`, `Gurugram`) + 7 expansion (`Mumbai`, `Pune`, `Bengaluru`, `Hyderabad`, `Chennai`, `Jaipur`, `Lucknow`).
+  - **23 Localities:** 19 NCR `synthetic_demo` localities (42 months synthetic history) + 4 sparse `insufficient_data` expansion placeholders (`Bandra West`, `Thane West`, `Baner`, `Whitefield`).
+- **Frontend Map (`frontend/src/components/LeafletMap.tsx`):** Working OpenStreetMap Street View + Esri World Imagery Satellite View switcher, locality circle markers, infrastructure buffer circles & markers, popups, optional `boundaryGeoJson` support, and tile-error handling.
+
+---
+
+## 2. Target 27-City India Expansion Matrix
+
+Cities are grouped by rollout phase and region. Every city carries an explicit `data_availability_status`, `forecast_status`, `data_coverage_score`, and `last_updated_at` timestamp — **never** implying full operational coverage where data is missing.
+
+### Group A — Delhi NCR (7 Cities)
+| City | State / UT | Region | Current Status | Target Expansion Action |
+|---|---|---|---|---|
+| Delhi | Delhi (NCT) | North | Seeded (`pilot_synthetic`, 5 localities) | Retain pilot synthetic baseline; label clearly until live sources replace |
+| Noida | Uttar Pradesh | North | Seeded (`pilot_synthetic`, 4 localities) | Retain pilot synthetic baseline |
+| Greater Noida | Uttar Pradesh | North | Seeded (`pilot_synthetic`, 3 localities) | Retain pilot synthetic baseline |
+| Ghaziabad | Uttar Pradesh | North | Seeded (`pilot_synthetic`, 3 localities) | Retain pilot synthetic baseline |
+| Gurugram | Haryana | North | Seeded (`pilot_synthetic`, 4 localities) | Retain pilot synthetic baseline |
+| **Faridabad** | Haryana | North | **Missing** | Add city centroid & `data_collection_pending` status |
+| **Meerut** | Uttar Pradesh | North | **Missing** | Add city centroid & `data_collection_pending` status |
+
+### Group B — Major Metropolitan Cities (8 Cities)
+| City | State / UT | Region | Current Status | Target Expansion Action |
+|---|---|---|---|---|
+| Mumbai | Maharashtra | West | Seeded (`expansion_limited`, 2 sparse localities) | Update status taxonomy (`partial_data_available` / `forecast_unavailable`) |
+| Pune | Maharashtra | West | Seeded (`expansion_limited`, 1 sparse locality) | Update status taxonomy; preserve insufficient-data gate |
+| Bengaluru | Karnataka | South | Seeded (`expansion_limited`, 1 sparse locality) | Update status taxonomy; preserve insufficient-data gate |
+| Hyderabad | Telangana | South | Seeded (`pending_connector`, 0 localities) | Map to `data_collection_pending` + `forecast_unavailable` |
+| Chennai | Tamil Nadu | South | Seeded (`pending_connector`, 0 localities) | Map to `data_collection_pending` + `forecast_unavailable` |
+| **Kolkata** | West Bengal (`WB`) | East | **Missing** | Add State `WB` + city coordinates + `data_collection_pending` |
+| **Ahmedabad** | Gujarat (`GJ`) | West | **Missing** | Add State `GJ` + city coordinates + `data_collection_pending` |
+| **Surat** | Gujarat (`GJ`) | West | **Missing** | Add city coordinates under `GJ` + `data_collection_pending` |
+
+### Group C — Emerging Tier-2 Markets (12 Cities)
+| City | State / UT | Region | Current Status | Target Expansion Action |
+|---|---|---|---|---|
+| Jaipur | Rajasthan | North | Seeded (`pending_connector`) | Map to `data_collection_pending` |
+| Lucknow | Uttar Pradesh | North | Seeded (`pending_connector`) | Map to `data_collection_pending` |
+| **Chandigarh** | Chandigarh (`CH`) | North | **Missing** | Add UT `CH` + city coordinates + `data_collection_pending` |
+| **Indore** | Madhya Pradesh (`MP`) | Central | **Missing** | Add State `MP` + city coordinates + `data_collection_pending` |
+| **Bhopal** | Madhya Pradesh (`MP`) | Central | **Missing** | Add city coordinates under `MP` + `data_collection_pending` |
+| **Nagpur** | Maharashtra (`MH`) | West | **Missing** | Add city coordinates under `MH` + `data_collection_pending` |
+| **Coimbatore** | Tamil Nadu (`TN`) | South | **Missing** | Add city coordinates under `TN` + `data_collection_pending` |
+| **Kochi** | Kerala (`KL`) | South | **Missing** | Add State `KL` + city coordinates + `data_collection_pending` |
+| **Bhubaneswar** | Odisha (`OR`) | East | **Missing** | Add State `OR` + city coordinates + `data_collection_pending` |
+| **Visakhapatnam** | Andhra Pradesh (`AP`) | South | **Missing** | Add State `AP` + city coordinates + `data_collection_pending` |
+| **Dehradun** | Uttarakhand (`UK`) | North | **Missing** | Add State `UK` + city coordinates + `data_collection_pending` |
+| **Nashik** | Maharashtra (`MH`) | West | **Missing** | Add city coordinates under `MH` + `data_collection_pending` |
+
+**Total Target Initial Coverage:** 16 States/UTs, 27 Cities across North, West, South, East, and Central India.
+
+---
+
+## 3. Proposed Database & API Extensions (Incremental via Alembic)
+
+1. **`cities` table extensions:**
+   - `region` (`String(64)` via `State` or denormalized on `City` for fast grouping)
+   - Standardized `data_availability_status`: `verified_data_available`, `partial_data_available`, `demonstration_data_only`, `data_collection_pending`, `forecast_unavailable`
+   - `forecast_available` (`Boolean`) & `last_data_update_at` (`DateTime`)
+   - `boundary_geojson` (`JSON`, nullable — populated only from verified sources, never invented)
+2. **`localities` table extensions:**
+   - `boundary_geojson` (`JSON`, nullable)
+   - `property_segment` support (`residential` | `commercial`) on `market_observations`, `property_listings`, `transactions`
+   - Dual-dialect PostGIS `Geometry("POINT", srid=4326)` support when running on PostgreSQL
+3. **`user_workspace` tables (Milestone 9):**
+   - `saved_localities`, `property_watchlists`, `saved_comparisons`, `dashboard_preferences`
+4. **City-Aware Valuation Registry (Milestone 4):**
+   - `model_registry.city_id` (nullable for regional/shared models) + `geography_scope` enforcement so Delhi NCR weights are **never** blindly applied to unmodeled cities without explicit warning or refusal.
+
+---
+
+## 4. Milestone-by-Milestone Implementation Roadmap
+
+- **Milestone 0 — Project Audit and Implementation Plan (`COMPLETE`)**
+  - Full codebase, database, ML, map, and Git audit; create `docs/MULTI_CITY_EXPANSION.md` and `docs/IMPLEMENTATION_STATUS.md`.
+- **Milestone 1 — Multi-City and Geographical Data Architecture (`NEXT`)**
+  - Expand `india_geo.py` to all 16 States/UTs and 27 cities (Groups A, B, C) with accurate coordinates, Alembic schema migration for standardized availability statuses, `forecast_available`, `last_data_update_at`, `boundary_geojson`, and `region` grouping; update `/api/v1/market/states` and `/api/v1/localities` with coverage badges and PIN/region filtering; isolate pytest artifacts to temp directories and resolve `README.md` conflict markers.
+- **Milestone 2 — Interactive Locality Explorer & Searchable City Selector**
+  - Searchable city selector grouped by state/region with coverage badges, city-switching map fly-to, synchronized filters (residential/commercial, category, price range, infra proximity, validated growth), enriched locality panel (rental indicators where available / honest unavailable flags, source freshness), and preserved Street/Satellite switcher.
+- **Milestone 3 — Locality Comparison Engine (Up to 3 Cross-City Localities)**
+  - Dedicated 3-locality cross-city comparison endpoint & UI view comparing asking vs registered prices, historical curves, rental yield (where supported), property counts, infra access, freshness, and explicit incomparability warnings.
+- **Milestone 4 — City-Aware Property Valuation**
+  - Enforce city-scope gating in `ml_engine/valuation/predictor.py` (train/select city-scoped or NCR-regional models; refuse or prominently gate unmodeled cities instead of blindly applying NCR coefficients), expose city selector & richer confidence/comparables in UI.
+- **Milestone 5 — Market Forecasting Improvements**
+  - Add LightGBM lag forecaster, macro exogenous indicators where aligned, city/locality forecast availability badges, and explicit `forecast_unavailable` enforcement across all 27 cities.
+- **Milestone 6 — AI Research Assistant Improvements**
+  - Multi-turn `session_id` memory, cross-city growth ranking & comparison tool queries (Pune, Bengaluru, Mumbai, Hyderabad, Noida, Gurugram), saved research sessions, and strict tool-grounding tests.
+- **Milestone 7 — Market Surveillance & Advanced AI**
+  - Trend classification, news sentiment scoring, spatial clustering anomaly detection, and explicit non-causal infrastructure vs price disclaimers.
+- **Milestone 8 — Geospatial Intelligence Extensions**
+  - Price heatmap overlay, metro/transit/hospital/school proximity scoring, and authoritative land-use / environmental risk layer interfaces on Leaflet.
+- **Milestone 9 — User Experience, Alerts & Reporting**
+  - City-specific dashboards, saved localities, watchlists, PDF market report export, PIN-code search, and Vite lazy-loading bundle optimization.
+- **Milestone 10 — Data Reliability, Security & Production Hardening**
+  - RBI DBIE / NHB RESIDEX bulk file parsers, live RSS sync tests, JSON-body refresh token, user-scoped alerts, HTTP `429` rate-limit verification, standalone worker tests, and Docker Compose PostgreSQL/PostGIS deployment verification.
