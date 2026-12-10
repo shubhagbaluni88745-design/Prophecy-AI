@@ -95,9 +95,9 @@ Cities are grouped by rollout phase and region. Every city carries an explicit `
   - Upgraded `trainer.py` with per-city and per-property-type/segment chronological holdout evaluations and strict `trained_city_ids` / `supported_property_types` tracking; upgraded `predictor.py` to prohibit cross-city transfer to unmodeled cities and unsupported types (`plot`, `commercial`), added `GET /api/v1/property/coverage`, human-readable SHAP summaries with non-causation disclosures, and upgraded `PropertyValuationModule.tsx`.
 - **Milestone 5 — Market Forecasting Improvements (`COMPLETE`)**
   - Upgraded `ml_engine/forecasting/forecaster.py` with `NaiveDriftBaseline` comparison (`beats_baseline`, `skill_vs_baseline_pct`), WAPE & directional accuracy via rolling-origin backtesting, `property_segment` filtering, missing-month/staleness checks, `GET /api/v1/market/forecast/coverage` across all 27 cities, per-geography `ModelEvaluation` persistence, strict `unavailable` gating, and upgraded `PriceForecastingModule.tsx`.
-- **Milestone 6 — AI Research Assistant Improvements (`NEXT`)**
-  - Multi-turn `session_id` memory, cross-city growth ranking & comparison tool queries (Pune, Bengaluru, Mumbai, Hyderabad, Noida, Gurugram), saved research sessions, and strict tool-grounding tests.
-- **Milestone 7 — Market Surveillance & Advanced AI**
+- **Milestone 6 — AI Research Assistant Improvements (`COMPLETE`)**
+  - Upgraded `ai_agent/` with 12 Pydantic-validated tools (`TOOL_REGISTRY`), multi-turn `session_id` geography inheritance, cross-city/locality comparisons (`compare_geographies`, `compare_localities`), OpenAI/Gemini function-calling support with graceful fallback, secret redaction + prompt-injection defenses, `GET /agent/tools` & `GET /agent/sessions/{session_id}`, and enhanced `AIAssistantModule.tsx`.
+- **Milestone 7 — Market Surveillance & Advanced AI (`NEXT`)**
   - Trend classification, news sentiment scoring, spatial clustering anomaly detection, and explicit non-causal infrastructure vs price disclaimers.
 - **Milestone 8 — Geospatial Intelligence Extensions**
   - Price heatmap overlay, metro/transit/hospital/school proximity scoring, and authoritative land-use / environmental risk layer interfaces on Leaflet.

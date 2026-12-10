@@ -1,14 +1,15 @@
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
 from ai_agent.orchestrator import run_agent_query
 from ai_agent.schemas import AgentStructuredResponse
+from ai_agent.tools import get_openai_tool_declarations
 from backend.app.api.deps import get_optional_user
-from backend.app.core.rate_limit import limiter
 from backend.app.core.config import get_settings
+from backend.app.core.rate_limit import limiter
 from backend.app.db.models import AgentConversation, User
 from backend.app.db.session import get_db
 from backend.app.schemas.api import AgentQueryRequest
@@ -33,9 +34,63 @@ def query_agent(
     )
 
 
+@router.get("/tools")
+def list_controlled_agent_tools():
+    tools = [
+        {
+            "name": decl["function"]["name"],
+            "description": decl["function"]["description"],
+            "parameters": decl["function"]["parameters"],
+        }
+        for decl in get_openai_tool_declarations()
+    ]
+    return {"count": len(tools), "tools": tools}
+
+
+@router.get("/sessions/{session_id}")
+def get_agent_session(
+    session_id: str,
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_optional_user),
+):
+    q = db.query(AgentConversation).filter(AgentConversation.session_id == session_id)
+    if current_user is not None:
+        q = q.filter((AgentConversation.user_id == current_user.id) | (AgentConversation.user_id.is_(None)))
+    else:
+        q = q.filter(AgentConversation.user_id.is_(None))
+    rows = q.order_by(AgentConversation.id.asc()).all()
+    if not rows:
+        raise HTTPException(status_code=404, detail="Conversation session not found or inaccessible.")
+    return {
+        "session_id": session_id,
+        "turns": [
+            {
+                "id": r.id,
+                "user_query": r.user_query,
+                "response": r.structured_response_json,
+                "created_at": r.created_at.isoformat(),
+            }
+            for r in rows
+        ],
+    }
+
+
 @router.get("/history")
-def get_agent_history(db: Session = Depends(get_db)):
-    rows = db.query(AgentConversation).order_by(desc(AgentConversation.created_at)).limit(20).all()
+def get_agent_history(
+    session_id: Optional[str] = Query(default=None, max_length=80),
+    limit: int = Query(default=20, ge=1, le=50),
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_optional_user),
+):
+    q = db.query(AgentConversation)
+    if session_id:
+        q = q.filter(AgentConversation.session_id == session_id)
+    if current_user is not None:
+        q = q.filter((AgentConversation.user_id == current_user.id) | (AgentConversation.user_id.is_(None)))
+    else:
+        q = q.filter(AgentConversation.user_id.is_(None))
+
+    rows = q.order_by(desc(AgentConversation.created_at)).limit(limit).all()
     return {
         "items": [
             {
