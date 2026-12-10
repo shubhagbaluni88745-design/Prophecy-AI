@@ -131,7 +131,7 @@ export function App() {
           />
         );
       case "surveillance":
-        return <MarketSurveillanceModule user={user} />;
+        return <MarketSurveillanceModule user={user} geo={geo} />;
       case "news":
         return <NewsInfraModule />;
       case "assistant":

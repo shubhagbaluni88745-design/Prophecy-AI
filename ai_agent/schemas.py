@@ -104,3 +104,9 @@ class CompareLocalitiesInput(BaseModel):
 
 class MarketReportToolInput(BaseModel):
     city_name: str = Field(default="Noida", min_length=2, max_length=80)
+
+
+class SurveillanceIntelligenceInput(BaseModel):
+    city_name: Optional[str] = Field(default=None, max_length=80)
+    locality_name: Optional[str] = Field(default=None, max_length=100)
+    radius_km: float = Field(default=12.0, ge=1.0, le=50.0)

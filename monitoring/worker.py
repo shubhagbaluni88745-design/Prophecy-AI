@@ -62,11 +62,12 @@ def evaluate_alert_rules(db) -> int:
         if recent:
             continue
 
+        demo_prefix = "[DEMO SIGNAL] " if latest.is_synthetic else ""
         db.add(
             Notification(
                 alert_id=alert.id,
                 user_id=alert.user_id,
-                title=f"Alert Triggered: {alert.name}",
+                title=f"{demo_prefix}Alert Triggered: {alert.name}",
                 message=(
                     f"{alert.condition_metric} reached {metric_val:.2f} (threshold {op} {thr:.2f}) "
                     f"as of {latest.period_date.isoformat()} (origin: {latest.data_origin})."
@@ -78,6 +79,7 @@ def evaluate_alert_rules(db) -> int:
                     "threshold": thr,
                     "period_date": latest.period_date.isoformat(),
                     "data_origin": latest.data_origin,
+                    "is_synthetic": bool(latest.is_synthetic),
                 },
             )
         )

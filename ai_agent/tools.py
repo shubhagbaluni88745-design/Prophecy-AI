@@ -16,6 +16,7 @@ from ai_agent.schemas import (
     MarketReportToolInput,
     OfficialIndicesInput,
     PropertyValuationToolInput,
+    SurveillanceIntelligenceInput,
 )
 from backend.app.core.security import redact_sensitive_strings, sanitize_untrusted_document
 from backend.app.db.models import (
@@ -32,6 +33,7 @@ from backend.app.db.models import (
     State,
 )
 from ml_engine.forecasting.forecaster import generate_market_forecast, get_city_forecast_coverage
+from ml_engine.surveillance.intelligence import build_surveillance_intelligence
 from ml_engine.valuation.predictor import estimate_property_valuation
 
 
@@ -253,7 +255,7 @@ def tool_retrieve_locality_information(
                     "expected_completion_year": p.expected_completion_year,
                     "verification_status": p.verification_status,
                     "source_url": p.source_url,
-                    "updated_at": p.updated_at.isoformat() if p.updated_at else None,
+                    "updated_at": p.retrieved_at.isoformat() if p.retrieved_at else None,
                 }
                 for p in infra
             ],
@@ -294,7 +296,7 @@ def tool_retrieve_locality_information(
                         "expected_completion_year": p.expected_completion_year,
                         "verification_status": p.verification_status,
                         "source_url": p.source_url,
-                        "updated_at": p.updated_at.isoformat() if p.updated_at else None,
+                        "updated_at": p.retrieved_at.isoformat() if p.retrieved_at else None,
                     }
                     for p in infra
                 ],
@@ -495,7 +497,7 @@ def tool_search_verified_news(
                 "expected_completion_year": p.expected_completion_year,
                 "verification_status": p.verification_status,
                 "source_url": p.source_url,
-                "updated_at": p.updated_at.isoformat() if p.updated_at else None,
+                "updated_at": p.retrieved_at.isoformat() if p.retrieved_at else None,
             }
             for p in infra_rows
         ],
@@ -742,6 +744,53 @@ def tool_generate_market_report(db: Session, city_name: str = "Noida") -> Dict[s
     }
 
 
+def tool_analyze_market_surveillance(
+    db: Session,
+    city_name: Optional[str] = None,
+    locality_name: Optional[str] = None,
+    radius_km: float = 12.0,
+) -> Dict[str, Any]:
+    validated = SurveillanceIntelligenceInput(
+        city_name=_sanitize_arg_value(city_name),
+        locality_name=_sanitize_arg_value(locality_name),
+        radius_km=radius_km,
+    )
+    city_id = None
+    loc_id = None
+    if validated.locality_name:
+        loc = db.query(Locality).filter(Locality.name.ilike(f"%{validated.locality_name}%")).first()
+        if loc:
+            loc_id = loc.id
+            city_id = loc.city_id
+    if not loc_id and validated.city_name:
+        c = db.query(City).filter(City.name.ilike(f"%{validated.city_name}%")).first()
+        if c:
+            city_id = c.id
+
+    intel = build_surveillance_intelligence(db, city_id=city_id, locality_id=loc_id, radius_km=validated.radius_km)
+    anom_q = db.query(Anomaly)
+    if loc_id is not None:
+        anom_q = anom_q.filter(Anomaly.locality_id == loc_id)
+    elif city_id is not None:
+        anom_q = anom_q.filter(Anomaly.city_id == city_id)
+    anomalies = anom_q.order_by(desc(Anomaly.detected_at), desc(Anomaly.anomaly_score)).limit(8).all()
+    intel["flagged_anomalies"] = [
+        {
+            "anomaly_type": a.anomaly_type,
+            "category": a.anomaly_category,
+            "severity": a.severity,
+            "detector_name": a.detector_name,
+            "anomaly_score": a.anomaly_score,
+            "status": a.status,
+            "explanation": sanitize_untrusted_document(a.explanation, 280),
+            "detected_at": a.detected_at.isoformat(),
+            "is_synthetic": bool((a.evidence_json or {}).get("is_synthetic", True)),
+        }
+        for a in anomalies
+    ]
+    return intel
+
+
 class EmptyInput(BaseModel):
     pass
 
@@ -807,6 +856,11 @@ TOOL_REGISTRY: Dict[str, Tuple[Type[BaseModel], Callable[..., Dict[str, Any]], s
         MarketReportToolInput,
         tool_generate_market_report,
         "Compile a structured city-level market snapshot report combining observations, forecasts, and freshness.",
+    ),
+    "analyze_market_surveillance": (
+        SurveillanceIntelligenceInput,
+        tool_analyze_market_surveillance,
+        "Analyze market anomalies, trend momentum classifications, neighbouring price divergences, macro indicators, and non-causal infrastructure proximity.",
     ),
 }
 

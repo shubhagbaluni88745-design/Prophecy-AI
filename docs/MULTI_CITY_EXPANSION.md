@@ -97,9 +97,9 @@ Cities are grouped by rollout phase and region. Every city carries an explicit `
   - Upgraded `ml_engine/forecasting/forecaster.py` with `NaiveDriftBaseline` comparison (`beats_baseline`, `skill_vs_baseline_pct`), WAPE & directional accuracy via rolling-origin backtesting, `property_segment` filtering, missing-month/staleness checks, `GET /api/v1/market/forecast/coverage` across all 27 cities, per-geography `ModelEvaluation` persistence, strict `unavailable` gating, and upgraded `PriceForecastingModule.tsx`.
 - **Milestone 6 — AI Research Assistant Improvements (`COMPLETE`)**
   - Upgraded `ai_agent/` with 12 Pydantic-validated tools (`TOOL_REGISTRY`), multi-turn `session_id` geography inheritance, cross-city/locality comparisons (`compare_geographies`, `compare_localities`), OpenAI/Gemini function-calling support with graceful fallback, secret redaction + prompt-injection defenses, `GET /agent/tools` & `GET /agent/sessions/{session_id}`, and enhanced `AIAssistantModule.tsx`.
-- **Milestone 7 — Market Surveillance & Advanced AI (`NEXT`)**
-  - Trend classification, news sentiment scoring, spatial clustering anomaly detection, and explicit non-causal infrastructure vs price disclaimers.
-- **Milestone 8 — Geospatial Intelligence Extensions**
+- **Milestone 7 — Market Surveillance & Advanced AI (`COMPLETE`)**
+  - Upgraded `ml_engine/anomaly/detector.py` (DBSCAN spatial clustering, Robust MAD Z-score, historical change-point scan, asking/registered spread divergence, and benchmark precision/recall/FPR persisted in `ModelEvaluation`), added `ml_engine/surveillance/intelligence.py`, `GET /api/v1/surveillance/intelligence`, timeline & filter upgrades, `[DEMO SIGNAL]` alert tagging, `analyze_market_surveillance` AI tool, and upgraded `MarketSurveillanceModule.tsx`.
+- **Milestone 8 — Geospatial Intelligence Extensions (`NEXT`)**
   - Price heatmap overlay, metro/transit/hospital/school proximity scoring, and authoritative land-use / environmental risk layer interfaces on Leaflet.
 - **Milestone 9 — User Experience, Alerts & Reporting**
   - City-specific dashboards, saved localities, watchlists, PDF market report export, PIN-code search, and Vite lazy-loading bundle optimization.

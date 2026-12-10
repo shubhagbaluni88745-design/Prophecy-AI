@@ -669,6 +669,62 @@ def run_agent_query(
             model_info_out = fc.get("model_info")
             limitations.extend(fc.get("limitations", []))
 
+    elif any(
+        k in q_lower
+        for k in ["anomal", "surveill", "outlier", "duplicate", "stale", "cluster", "diverg", "neighbor", "neighbour", "emerging", "macro", "repo rate", "economic"]
+    ):
+        intent = "market_surveillance_and_intelligence"
+        loc_target = active_locs[0] if active_locs else None
+        city_target = active_cities[0] if active_cities else unmapped_candidate
+        st_surv, surv = execute_controlled_tool(
+            db,
+            "analyze_market_surveillance",
+            {"city_name": city_target, "locality_name": loc_target, "radius_km": 12.0},
+        )
+        tools_trace.append(
+            ToolCallTrace(
+                tool_name="analyze_market_surveillance",
+                arguments={k: v for k, v in {"city_name": city_target, "locality_name": loc_target}.items() if v},
+                status=st_surv,
+                summary=f"Evaluated anomalies & trend intelligence for {surv.get('scope', city_target or 'Tracked Markets')}.",
+            )
+        )
+        tool_outputs["surveillance"] = surv
+        for t in surv.get("locality_trends", [])[:4]:
+            key_findings.append(
+                f"{t['locality_name']} ({t['city_name']}): Trend `{t['classification']}` — "
+                f"Asking {_fmt_inr(t.get('latest_asking_psf'), '/sqft')}, YoY {t.get('latest_yoy_pct')}%, "
+                f"origin={t.get('data_origin', t.get('data_availability_status'))}."
+            )
+        for d in surv.get("neighbour_divergences", [])[:2]:
+            key_findings.append(
+                f"Neighbour spread ({d['distance_km']} km): {d['locality_a']} ({_fmt_inr(d['psf_a'])}) vs "
+                f"{d['locality_b']} ({_fmt_inr(d['psf_b'])}) differs by {d['price_gap_pct']:+.1f}%."
+            )
+        for a in surv.get("flagged_anomalies", [])[:3]:
+            key_findings.append(
+                f"Anomaly [{a['category']}/{a['severity']}] via {a['detector_name']}: {a['explanation']}"
+            )
+        dv = surv.get("detector_validation") or {}
+        if dv.get("validation_available"):
+            model_info_out = {
+                "model_name": dv.get("model_name"),
+                "version": dv.get("version"),
+                "precision": dv.get("precision"),
+                "recall": dv.get("recall"),
+                "f1_score": dv.get("f1_score"),
+                "false_positive_rate": dv.get("false_positive_rate"),
+            }
+        limitations.append(surv.get("non_causation_disclosure", "Correlation does not prove causation."))
+        citations.append(
+            AgentCitation(
+                source="PROPHECY Engine C Surveillance & Geospatial Proximity",
+                data_origin=(dv.get("data_origin") if dv else None) or "synthetic_demo",
+                timestamp=dv.get("evaluated_at") if dv else None,
+                note="Separates market_shift vs data_quality anomalies; includes non-causal infra proximity.",
+            )
+        )
+
     elif any(k in q_lower for k in ["infra", "metro", "airport", "expressway", "news", "policy", "rera", "developments"]):
         intent = "infrastructure_and_news"
         loc_target = active_locs[0] if active_locs else None
