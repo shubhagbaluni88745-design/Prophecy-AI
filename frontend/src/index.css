@@ -33,6 +33,22 @@
   background: #0b1120;
   font-family: Inter, system-ui, sans-serif;
 }
+.leaflet-control-attribution {
+  background: rgba(11, 17, 32, 0.85) !important;
+  color: #94a3b8 !important;
+  font-size: 10px !important;
+}
+.leaflet-control-attribution a {
+  color: #2dd4bf !important;
+}
+.leaflet-bar a {
+  background-color: #0f172a !important;
+  color: #e2e8f0 !important;
+  border-color: #1e293b !important;
+}
+.leaflet-bar a:hover {
+  background-color: #1e293b !important;
+}
 .leaflet-popup-content-wrapper,
 .leaflet-popup-tip {
   background: #0f172a;

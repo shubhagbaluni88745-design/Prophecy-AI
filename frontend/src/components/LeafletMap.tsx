@@ -1,8 +1,20 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { AlertTriangle, Layers, Map as MapIcon, Satellite } from "lucide-react";
 import { LocalityItem } from "../types/api";
 import { formatPSF } from "../api/client";
+
+export type MapMode = "street" | "satellite";
+
+export const STREET_TILE_URL = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
+export const STREET_ATTRIBUTION =
+  '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors';
+
+export const SATELLITE_TILE_URL =
+  "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+export const SATELLITE_ATTRIBUTION =
+  "Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community";
 
 interface LeafletMapProps {
   localities: LocalityItem[];
@@ -16,6 +28,7 @@ interface LeafletMapProps {
     impact_radius_km: number;
     status: string;
   }>;
+  boundaryGeoJson?: GeoJSON.GeoJsonObject | null;
 }
 
 export const LeafletMap: React.FC<LeafletMapProps> = ({
@@ -23,47 +36,163 @@ export const LeafletMap: React.FC<LeafletMapProps> = ({
   selectedId,
   onSelect,
   infraProjects = [],
+  boundaryGeoJson = null,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
-  const layerGroupRef = useRef<L.LayerGroup | null>(null);
+  const overlayGroupRef = useRef<L.LayerGroup | null>(null);
+  const streetLayerRef = useRef<L.TileLayer | null>(null);
+  const satelliteLayerRef = useRef<L.TileLayer | null>(null);
+  const activeModeRef = useRef<MapMode>("street");
+  const lastCenteredIdRef = useRef<number | null>(null);
+  const onSelectRef = useRef(onSelect);
+  onSelectRef.current = onSelect;
 
+  const [mapMode, setMapMode] = useState<MapMode>("street");
+  const [tileError, setTileError] = useState<string | null>(null);
+  const errorCountRef = useRef<number>(0);
+
+  // Initialize Leaflet map and persistent tile layers once
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
+
     const map = L.map(containerRef.current, {
       center: [28.5355, 77.25],
       zoom: 10,
       zoomControl: true,
     });
-    L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
-      attribution: "&copy; OpenStreetMap &copy; CARTO",
-      maxZoom: 18,
-    }).addTo(map);
-    const lg = L.layerGroup().addTo(map);
+
+    const streetLayer = L.tileLayer(STREET_TILE_URL, {
+      attribution: STREET_ATTRIBUTION,
+      maxZoom: 19,
+      crossOrigin: true,
+    });
+
+    const satelliteLayer = L.tileLayer(SATELLITE_TILE_URL, {
+      attribution: SATELLITE_ATTRIBUTION,
+      maxZoom: 19,
+      crossOrigin: true,
+    });
+
+    const handleTileError = (mode: MapMode) => () => {
+      if (activeModeRef.current !== mode) return;
+      errorCountRef.current += 1;
+      if (errorCountRef.current >= 2) {
+        setTileError(
+          mode === "street"
+            ? "OpenStreetMap street tiles could not be loaded (network offline or provider unavailable). Overlays remain interactive."
+            : "Esri World Imagery satellite tiles could not be loaded (network offline or provider unavailable). Overlays remain interactive."
+        );
+      }
+    };
+
+    const handleTileLoad = (mode: MapMode) => () => {
+      if (activeModeRef.current !== mode) return;
+      if (errorCountRef.current > 0) {
+        errorCountRef.current = 0;
+        setTileError(null);
+      }
+    };
+
+    const onStreetErr = handleTileError("street");
+    const onStreetLoad = handleTileLoad("street");
+    const onSatErr = handleTileError("satellite");
+    const onSatLoad = handleTileLoad("satellite");
+
+    streetLayer.on("tileerror", onStreetErr);
+    streetLayer.on("tileload", onStreetLoad);
+    satelliteLayer.on("tileerror", onSatErr);
+    satelliteLayer.on("tileload", onSatLoad);
+
+    // Street View is active by default
+    streetLayer.addTo(map);
+    const overlayGroup = L.layerGroup().addTo(map);
+
     mapRef.current = map;
-    layerGroupRef.current = lg;
+    overlayGroupRef.current = overlayGroup;
+    streetLayerRef.current = streetLayer;
+    satelliteLayerRef.current = satelliteLayer;
 
     return () => {
+      streetLayer.off("tileerror", onStreetErr);
+      streetLayer.off("tileload", onStreetLoad);
+      satelliteLayer.off("tileerror", onSatErr);
+      satelliteLayer.off("tileload", onSatLoad);
       map.remove();
       mapRef.current = null;
-      layerGroupRef.current = null;
+      overlayGroupRef.current = null;
+      streetLayerRef.current = null;
+      satelliteLayerRef.current = null;
+      lastCenteredIdRef.current = null;
     };
   }, []);
 
+  // Switch basemap layers without recreating the map or resetting zoom/center
   useEffect(() => {
     const map = mapRef.current;
-    const lg = layerGroupRef.current;
+    const streetLayer = streetLayerRef.current;
+    const satelliteLayer = satelliteLayerRef.current;
+    if (!map || !streetLayer || !satelliteLayer) return;
+
+    activeModeRef.current = mapMode;
+    errorCountRef.current = 0;
+    setTileError(null);
+
+    if (mapMode === "street") {
+      if (map.hasLayer(satelliteLayer)) {
+        map.removeLayer(satelliteLayer);
+      }
+      if (!map.hasLayer(streetLayer)) {
+        streetLayer.addTo(map);
+      }
+      streetLayer.bringToBack();
+    } else {
+      if (map.hasLayer(streetLayer)) {
+        map.removeLayer(streetLayer);
+      }
+      if (!map.hasLayer(satelliteLayer)) {
+        satelliteLayer.addTo(map);
+      }
+      satelliteLayer.bringToBack();
+    }
+  }, [mapMode]);
+
+  // Render locality markers, GeoJSON boundaries, and infrastructure buffers
+  useEffect(() => {
+    const map = mapRef.current;
+    const lg = overlayGroupRef.current;
     if (!map || !lg) return;
     lg.clearLayers();
+
+    if (boundaryGeoJson) {
+      L.geoJSON(boundaryGeoJson, {
+        style: {
+          color: "#14b8a6",
+          weight: 1.5,
+          fillColor: "#14b8a6",
+          fillOpacity: 0.08,
+        },
+      }).addTo(lg);
+    }
 
     infraProjects.forEach((p) => {
       if (p.latitude != null && p.longitude != null) {
         L.circle([p.latitude, p.longitude], {
           radius: (p.impact_radius_km || 3) * 1000,
-          color: "#0ea5e9",
-          weight: 1,
+          color: "#38bdf8",
+          weight: 1.5,
           fillColor: "#0ea5e9",
-          fillOpacity: 0.08,
+          fillOpacity: 0.1,
+        })
+          .bindPopup(`<strong>${p.name}</strong><br/>Status: ${p.status}<br/>Buffer: ${p.impact_radius_km} km`)
+          .addTo(lg);
+
+        L.circleMarker([p.latitude, p.longitude], {
+          radius: 5,
+          color: "#0f172a",
+          weight: 1.5,
+          fillColor: "#38bdf8",
+          fillOpacity: 0.95,
         })
           .bindPopup(`<strong>${p.name}</strong><br/>Status: ${p.status}`)
           .addTo(lg);
@@ -82,7 +211,7 @@ export const LeafletMap: React.FC<LeafletMapProps> = ({
         color: "#0f172a",
         weight: 2,
         fillColor: color,
-        fillOpacity: 0.9,
+        fillOpacity: 0.92,
       });
       marker.bindPopup(
         `<div style="min-width:160px">
@@ -92,19 +221,75 @@ export const LeafletMap: React.FC<LeafletMapProps> = ({
           <div style="font-size:11px;color:#94a3b8">Coverage: ${Math.round(loc.data_coverage_score * 100)}% (${loc.data_availability_status})</div>
         </div>`
       );
-      marker.on("click", () => onSelect(loc));
+      marker.on("click", () => onSelectRef.current(loc));
       marker.addTo(lg);
 
-      if (isSelected) {
+      if (isSelected && lastCenteredIdRef.current !== loc.id) {
+        lastCenteredIdRef.current = loc.id;
         map.setView([loc.latitude, loc.longitude], Math.max(map.getZoom(), 11), { animate: true });
       }
     });
-  }, [localities, selectedId, infraProjects, onSelect]);
+  }, [localities, selectedId, infraProjects, boundaryGeoJson]);
 
   return (
-    <div
-      ref={containerRef}
-      className="w-full h-[380px] rounded-lg border border-slate-800 overflow-hidden z-0"
-    />
+    <div className="relative w-full h-[380px] rounded-lg border border-slate-800 overflow-hidden bg-navy-950">
+      <div ref={containerRef} className="w-full h-full z-0" data-testid="locality-leaflet-map" />
+
+      {/* Street / Satellite Layer Switcher */}
+      <div
+        role="group"
+        aria-label="Map layer switcher"
+        className="absolute top-3 right-3 z-[1000] flex items-center gap-1 p-1 rounded-md bg-navy-900/95 backdrop-blur border border-slate-700/90 shadow-lg"
+      >
+        <Layers className="w-3.5 h-3.5 text-slate-400 ml-1.5 mr-0.5 hidden sm:block" />
+        <button
+          type="button"
+          onClick={() => setMapMode("street")}
+          aria-pressed={mapMode === "street"}
+          className={`px-2.5 py-1 rounded text-[11px] font-semibold tracking-wider flex items-center gap-1 transition ${
+            mapMode === "street"
+              ? "bg-teal-600 text-white shadow-sm"
+              : "text-slate-300 hover:text-white hover:bg-navy-800"
+          }`}
+        >
+          <MapIcon className="w-3 h-3" />
+          STREET
+        </button>
+        <button
+          type="button"
+          onClick={() => setMapMode("satellite")}
+          aria-pressed={mapMode === "satellite"}
+          className={`px-2.5 py-1 rounded text-[11px] font-semibold tracking-wider flex items-center gap-1 transition ${
+            mapMode === "satellite"
+              ? "bg-teal-600 text-white shadow-sm"
+              : "text-slate-300 hover:text-white hover:bg-navy-800"
+          }`}
+        >
+          <Satellite className="w-3 h-3" />
+          SATELLITE
+        </button>
+      </div>
+
+      {/* Graceful Tile Error Banner */}
+      {tileError && (
+        <div
+          role="status"
+          className="absolute bottom-7 left-3 right-3 sm:right-auto sm:max-w-md z-[1000] px-3 py-2 rounded-md bg-navy-900/95 border border-amber-500/50 text-amber-200 text-[11px] flex items-start justify-between gap-2 shadow-lg"
+        >
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+            <span>{tileError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setTileError(null)}
+            className="text-slate-400 hover:text-slate-200 font-semibold px-1"
+            aria-label="Dismiss tile warning"
+          >
+            ×
+          </button>
+        </div>
+      )}
+    </div>
   );
 };
