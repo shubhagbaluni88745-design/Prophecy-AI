@@ -1,0 +1,95 @@
+services:
+  postgres:
+    image: postgis/postgis:16-3.4
+    container_name: prophecy-postgis
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-prophecy}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-prophecy_local_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-prophecy_ai}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infrastructure/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-prophecy} -d ${POSTGRES_DB:-prophecy_ai}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/backend.Dockerfile
+    container_name: prophecy-backend
+    restart: unless-stopped
+    env_file:
+      - .env.example
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-prophecy}:${POSTGRES_PASSWORD:-prophecy_local_dev}@postgres:5432/${POSTGRES_DB:-prophecy_ai}
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      APP_ENV: docker
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ml_artifacts:/app/models/artifacts
+      - ml_runs:/app/mlruns
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  worker:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/worker.Dockerfile
+    container_name: prophecy-worker
+    restart: unless-stopped
+    env_file:
+      - .env.example
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-prophecy}:${POSTGRES_PASSWORD:-prophecy_local_dev}@postgres:5432/${POSTGRES_DB:-prophecy_ai}
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      APP_ENV: docker
+    depends_on:
+      postgres:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    volumes:
+      - ml_artifacts:/app/models/artifacts
+      - ml_runs:/app/mlruns
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: ../infrastructure/docker/frontend.Dockerfile
+    container_name: prophecy-frontend
+    restart: unless-stopped
+    ports:
+      - "5173:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      VITE_API_BASE_URL: http://localhost:8000/api/v1
+
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v2.19.0
+    container_name: prophecy-mlflow
+    profiles: ["mlflow"]
+    ports:
+      - "5000:5000"
+    command: mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri sqlite:///mlflow/mlflow.db --default-artifact-root /mlflow/artifacts
+    volumes:
+      - ml_runs:/mlflow
+
+volumes:
+  pgdata:
+  ml_artifacts:
+  ml_runs:
