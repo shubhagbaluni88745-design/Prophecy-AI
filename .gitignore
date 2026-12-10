@@ -36,8 +36,9 @@ frontend/node_modules/
 frontend/dist/
 frontend/.vite/
 
-# Logs & OS
+# Logs & OS & Backups
 logs/
+backups/
 *.log
 .DS_Store
 Thumbs.db

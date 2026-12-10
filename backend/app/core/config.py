@@ -1,6 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
     API_V1_PREFIX: str = "/api/v1"
     CORS_ORIGINS: str = "http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173"
+    ENABLE_API_DOCS: Optional[bool] = None
+    MAX_REQUEST_BODY_BYTES: int = 2_097_152  # 2 MiB max payload limit
+    AUTO_SEED_DEMO: bool = False
+    BACKUP_RETENTION_DAYS: int = 14
 
     # Security
     SECRET_KEY: str = Field(
@@ -77,6 +81,46 @@ class Settings(BaseSettings):
     @property
     def is_postgres(self) -> bool:
         return self.DATABASE_URL.startswith("postgresql")
+
+    @property
+    def is_production_like(self) -> bool:
+        return self.APP_ENV.strip().lower() in {"production", "staging"}
+
+    @property
+    def docs_enabled(self) -> bool:
+        if self.ENABLE_API_DOCS is not None:
+            return self.ENABLE_API_DOCS
+        return not self.is_production_like
+
+
+def validate_runtime_security(settings: Settings) -> List[str]:
+    """
+    Validates mandatory configuration secrets and CORS posture.
+    Raises RuntimeError when APP_ENV is production/staging with unsafe defaults.
+    Returns non-fatal operational warnings for logs.
+    """
+    warnings: List[str] = []
+    secret = (settings.SECRET_KEY or "").strip()
+    weak_markers = ("dev-only-insecure", "CHANGE_ME", "secret", "changeme")
+    is_weak_secret = len(secret) < 32 or any(m.lower() in secret.lower() for m in weak_markers)
+    has_wildcard_cors = "*" in settings.cors_origins_list
+
+    if settings.is_production_like:
+        if is_weak_secret:
+            raise RuntimeError(
+                "Refusing startup in production/staging with weak or placeholder SECRET_KEY. "
+                "Generate a >=32-byte cryptographic key before starting."
+            )
+        if has_wildcard_cors or not settings.cors_origins_list:
+            raise RuntimeError(
+                "Refusing startup in production/staging with wildcard '*' or empty CORS_ORIGINS."
+            )
+        if settings.ALLOW_SYNTHETIC_DEMO_DATA:
+            warnings.append("ALLOW_SYNTHETIC_DEMO_DATA is true in production/staging; demo datasets remain labeled.")
+    else:
+        if is_weak_secret:
+            warnings.append("Using development SECRET_KEY; replace before deploying to staging or production.")
+    return warnings
 
 
 @lru_cache

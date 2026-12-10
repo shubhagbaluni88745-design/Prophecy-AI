@@ -14,7 +14,7 @@ from backend.app.core.security import (
 )
 from backend.app.db.models import User
 from backend.app.db.session import get_db
-from backend.app.schemas.api import TokenResponse, UserLoginRequest, UserRegisterRequest
+from backend.app.schemas.api import RefreshTokenRequest, TokenResponse, UserLoginRequest, UserRegisterRequest
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -67,14 +67,16 @@ def login(payload: UserLoginRequest, request: Request, db: Session = Depends(get
 
 
 @router.post("/refresh", response_model=TokenResponse)
-def refresh_token(refresh_token: str, db: Session = Depends(get_db)):
+def refresh_token(payload: RefreshTokenRequest, request: Request, db: Session = Depends(get_db)):
     try:
-        data = decode_token(refresh_token)
+        data = decode_token(payload.refresh_token)
         if data.get("type") != "refresh":
+            record_audit_log(db, request, action="refresh_failed", resource="/auth/refresh", status_code=401, details="wrong token type")
             raise HTTPException(status_code=401, detail="Invalid refresh token.")
         user = db.query(User).filter(User.email == data.get("sub"), User.is_active.is_(True)).first()
         if not user:
             raise HTTPException(status_code=401, detail="User not found.")
+        record_audit_log(db, request, action="refresh_success", resource="/auth/refresh", user=user, status_code=200)
         return TokenResponse(
             access_token=create_access_token(user.email, user.role),
             refresh_token=create_refresh_token(user.email, user.role),

@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { apiFetch, setStoredAuth } from "./api/client";
 import { Badge } from "./components/Badge";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import type { AuthUser, GeoHierarchy, NavigateScope, NavModule, UserPreferences } from "./types/api";
 
 // Route/module-level code splitting to keep initial bundle compact and responsive
@@ -386,15 +387,17 @@ export function App() {
         </header>
 
         <main id="main-content" className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">
-          <Suspense
-            fallback={
-              <div role="status" aria-live="polite" className="p-6 text-xs text-slate-400 animate-pulse">
-                Loading {NAV_ITEMS.find((n) => n.id === active)?.label || "module"}...
-              </div>
-            }
-          >
-            {renderModule()}
-          </Suspense>
+          <ErrorBoundary>
+            <Suspense
+              fallback={
+                <div role="status" aria-live="polite" className="p-6 text-xs text-slate-400 animate-pulse">
+                  Loading {NAV_ITEMS.find((n) => n.id === active)?.label || "module"}...
+                </div>
+              }
+            >
+              {renderModule()}
+            </Suspense>
+          </ErrorBoundary>
         </main>
       </div>
 

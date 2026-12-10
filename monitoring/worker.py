@@ -5,7 +5,7 @@ import sys
 from apscheduler.schedulers.blocking import BlockingScheduler
 from sqlalchemy import desc
 
-from backend.app.core.config import get_settings
+from backend.app.core.config import get_settings, validate_runtime_security
 from backend.app.core.logging import logger
 from backend.app.db.models import Alert, DataSource, MarketObservation, Notification
 from backend.app.db.session import SessionLocal
@@ -90,36 +90,47 @@ def evaluate_alert_rules(db) -> int:
 
 
 def job_connector_sync():
-    with SessionLocal() as db:
-        res = run_connector_sync(db)
-        logger.info("Scheduled connector sync completed", extra={"extra_data": {"results": res}})
+    try:
+        with SessionLocal() as db:
+            res = run_connector_sync(db)
+            logger.info("Scheduled connector sync completed", extra={"extra_data": {"results": res}})
+    except Exception:
+        logger.exception("Scheduled connector sync failed")
 
 
 def job_freshness_and_alerts():
-    with SessionLocal() as db:
-        now = datetime.now(timezone.utc)
-        stale_sources = 0
-        for s in db.query(DataSource).all():
-            if s.last_checked_at:
-                ts = s.last_checked_at if s.last_checked_at.tzinfo else s.last_checked_at.replace(tzinfo=timezone.utc)
-                if now - ts > timedelta(hours=24):
-                    stale_sources += 1
-        fired = evaluate_alert_rules(db)
-        logger.info("Freshness & alert job finished", extra={"extra_data": {"stale_sources": stale_sources, "alerts_fired": fired}})
+    try:
+        with SessionLocal() as db:
+            now = datetime.now(timezone.utc)
+            stale_sources = 0
+            for s in db.query(DataSource).all():
+                if s.last_checked_at:
+                    ts = s.last_checked_at if s.last_checked_at.tzinfo else s.last_checked_at.replace(tzinfo=timezone.utc)
+                    if now - ts > timedelta(hours=24):
+                        stale_sources += 1
+            fired = evaluate_alert_rules(db)
+            logger.info("Freshness & alert job finished", extra={"extra_data": {"stale_sources": stale_sources, "alerts_fired": fired}})
+    except Exception:
+        logger.exception("Scheduled freshness & alert job failed")
 
 
 def job_anomaly_and_drift():
-    with SessionLocal() as db:
-        anom = run_anomaly_detection(db)
-        drift = evaluate_model_drift_and_health(db)
-        logger.info(
-            "Scheduled anomaly & drift scan finished",
-            extra={"extra_data": {"anomalies": anom, "models": drift["total_registered_models"]}},
-        )
+    try:
+        with SessionLocal() as db:
+            anom = run_anomaly_detection(db)
+            drift = evaluate_model_drift_and_health(db)
+            logger.info(
+                "Scheduled anomaly & drift scan finished",
+                extra={"extra_data": {"anomalies": anom, "models": drift["total_registered_models"]}},
+            )
+    except Exception:
+        logger.exception("Scheduled anomaly & drift scan failed")
 
 
 def main():
     settings = get_settings()
+    for warning in validate_runtime_security(settings):
+        logger.warning(warning)
     if not settings.ENABLE_SCHEDULER:
         logger.info("Worker scheduler disabled via ENABLE_SCHEDULER=false")
         return

@@ -5,10 +5,10 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-prophecy}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-prophecy_local_dev}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB:-prophecy_ai}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./infrastructure/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
@@ -25,11 +25,13 @@ services:
     container_name: prophecy-backend
     restart: unless-stopped
     env_file:
-      - .env.example
+      - path: .env
+        required: false
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-prophecy}:${POSTGRES_PASSWORD:-prophecy_local_dev}@postgres:5432/${POSTGRES_DB:-prophecy_ai}
-      MLFLOW_TRACKING_URI: http://mlflow:5000
-      APP_ENV: docker
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-prophecy}:${POSTGRES_PASSWORD:-CHANGE_ME_POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-prophecy_ai}
+      MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-sqlite:///./mlflow.db}
+      APP_ENV: ${APP_ENV:-development}
+      AUTO_SEED_DEMO: ${AUTO_SEED_DEMO:-false}
     ports:
       - "8000:8000"
     depends_on:
@@ -39,7 +41,7 @@ services:
       - ml_artifacts:/app/models/artifacts
       - ml_runs:/app/mlruns
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -51,11 +53,12 @@ services:
     container_name: prophecy-worker
     restart: unless-stopped
     env_file:
-      - .env.example
+      - path: .env
+        required: false
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-prophecy}:${POSTGRES_PASSWORD:-prophecy_local_dev}@postgres:5432/${POSTGRES_DB:-prophecy_ai}
-      MLFLOW_TRACKING_URI: http://mlflow:5000
-      APP_ENV: docker
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-prophecy}:${POSTGRES_PASSWORD:-CHANGE_ME_POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-prophecy_ai}
+      MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-sqlite:///./mlflow.db}
+      APP_ENV: ${APP_ENV:-development}
     depends_on:
       postgres:
         condition: service_healthy
@@ -64,11 +67,18 @@ services:
     volumes:
       - ml_artifacts:/app/models/artifacts
       - ml_runs:/app/mlruns
+    healthcheck:
+      test: ["CMD", "python", "-c", "from sqlalchemy import text; from backend.app.db.session import SessionLocal; db = SessionLocal(); db.execute(text('SELECT 1')); db.close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
   frontend:
     build:
       context: ./frontend
       dockerfile: ../infrastructure/docker/frontend.Dockerfile
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-/api/v1}
     container_name: prophecy-frontend
     restart: unless-stopped
     ports:
@@ -76,15 +86,18 @@ services:
     depends_on:
       backend:
         condition: service_healthy
-    environment:
-      VITE_API_BASE_URL: http://localhost:8000/api/v1
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:80/ > /dev/null || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
 
   mlflow:
     image: ghcr.io/mlflow/mlflow:v2.19.0
     container_name: prophecy-mlflow
     profiles: ["mlflow"]
     ports:
-      - "5000:5000"
+      - "127.0.0.1:5000:5000"
     command: mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri sqlite:///mlflow/mlflow.db --default-artifact-root /mlflow/artifacts
     volumes:
       - ml_runs:/mlflow

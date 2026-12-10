@@ -7,6 +7,19 @@ class UserRegisterRequest(BaseModel):
     full_name: str = Field(..., min_length=2, max_length=160)
     password: str = Field(..., min_length=8, max_length=128)
 
+    @field_validator("password")
+    @classmethod
+    def check_password_complexity(cls, v: str) -> str:
+        has_alpha = any(ch.isalpha() for ch in v)
+        has_digit = any(ch.isdigit() for ch in v)
+        if not (has_alpha and has_digit):
+            raise ValueError("Password must include both letters and numbers (minimum 8 characters).")
+        return v
+
+
+class RefreshTokenRequest(BaseModel):
+    refresh_token: str = Field(..., min_length=20, max_length=2048)
+
 
 class UserLoginRequest(BaseModel):
     email: str

@@ -1,3 +1,5 @@
+import ipaddress
+import socket
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
@@ -7,6 +9,44 @@ from urllib.parse import urlparse
 from urllib.robotparser import RobotFileParser
 
 import httpx
+
+
+BLOCKED_HOSTNAMES = {"localhost", "metadata.google.internal", "169.254.169.254"}
+
+
+def validate_external_url(url: str) -> str:
+    """
+    SSRF guard for outbound connector requests.
+    Allows only http/https public endpoints and blocks loopback, link-local,
+    RFC1918 private networks, and internal cluster hostnames.
+    """
+    parsed = urlparse((url or "").strip())
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError(f"Unsupported or invalid external URL scheme: {url!r}")
+
+    host = parsed.hostname.lower().rstrip(".")
+    if host in BLOCKED_HOSTNAMES or host.endswith(".local") or host.endswith(".internal"):
+        raise ValueError(f"Blocked internal/restricted host in URL: {host!r}")
+
+    try:
+        addr = ipaddress.ip_address(host)
+        if addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_multicast or addr.is_reserved:
+            raise ValueError(f"Blocked private/non-routable IP in URL: {host}")
+    except ValueError as exc:
+        if "Blocked" in str(exc):
+            raise
+        # Hostname rather than literal IP: verify DNS resolution does not map to private/loopback space
+        try:
+            infos = socket.getaddrinfo(host, None)
+            for _, _, _, _, sockaddr in infos:
+                ip_str = sockaddr[0]
+                addr = ipaddress.ip_address(ip_str)
+                if addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_multicast or addr.is_reserved:
+                    raise ValueError(f"Host {host!r} resolves to non-routable IP {ip_str}")
+        except socket.gaierror:
+            # Unresolvable DNS in offline environments will fail safely during HTTP request
+            pass
+    return url
 
 
 @dataclass
@@ -40,10 +80,11 @@ class BaseConnector(ABC):
 
     def check_robots_allowed(self, url: str, user_agent: str = "ProphecyAIBot/1.0") -> bool:
         try:
+            validate_external_url(url)
             parsed = urlparse(url)
             robots_url = f"{parsed.scheme}://{parsed.netloc}/robots.txt"
             self._respect_rate_limit()
-            with httpx.Client(timeout=6.0, follow_redirects=True) as client:
+            with httpx.Client(timeout=6.0, follow_redirects=False) as client:
                 resp = client.get(robots_url, headers={"User-Agent": user_agent})
                 if resp.status_code >= 400:
                     return True
@@ -60,6 +101,7 @@ class BaseConnector(ABC):
         headers: Optional[Dict[str, str]] = None,
         timeout: float = 10.0,
     ) -> httpx.Response:
+        validate_external_url(url)
         last_exc: Optional[Exception] = None
         req_headers = {"User-Agent": "ProphecyAI-RealEstateIntelligence/1.0 (+research)"}
         if headers:
@@ -67,7 +109,7 @@ class BaseConnector(ABC):
         for attempt in range(self.max_retries + 1):
             try:
                 self._respect_rate_limit()
-                with httpx.Client(timeout=timeout, follow_redirects=True) as client:
+                with httpx.Client(timeout=timeout, follow_redirects=False) as client:
                     resp = client.get(url, params=params, headers=req_headers)
                     resp.raise_for_status()
                     return resp

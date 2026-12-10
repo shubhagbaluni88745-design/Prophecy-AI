@@ -24,7 +24,7 @@ from backend.app.api.v1.routes import (
     system,
     workspace,
 )
-from backend.app.core.config import get_settings
+from backend.app.core.config import get_settings, validate_runtime_security
 from backend.app.core.logging import logger
 from backend.app.core.rate_limit import limiter
 from backend.app.db.base import Base
@@ -35,8 +35,16 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    Base.metadata.create_all(bind=engine)
-    logger.info("PROPHECY AI API started", extra={"extra_data": {"env": settings.APP_ENV}})
+    sec_warnings = validate_runtime_security(settings)
+    for w in sec_warnings:
+        logger.warning(w, extra={"extra_data": {"env": settings.APP_ENV}})
+
+    # Production schema evolution must be executed explicitly via Alembic migrations (`alembic upgrade head`).
+    # Automatic create_all is restricted strictly to local dev and isolated pytest runs.
+    if settings.APP_ENV.strip().lower() in {"development", "test", "testing"}:
+        Base.metadata.create_all(bind=engine)
+
+    logger.info("PROPHECY AI API started", extra={"extra_data": {"env": settings.APP_ENV, "docs": settings.docs_enabled}})
     yield
     logger.info("PROPHECY AI API shutting down")
 
@@ -48,6 +56,9 @@ app = FastAPI(
         "Separates asking prices, registered transactions, official indices, and synthetic demonstration records."
     ),
     version=settings.APP_VERSION,
+    docs_url="/docs" if settings.docs_enabled else None,
+    redoc_url="/redoc" if settings.docs_enabled else None,
+    openapi_url="/openapi.json" if settings.docs_enabled else None,
     lifespan=lifespan,
 )
 
@@ -68,12 +79,29 @@ app.add_middleware(
 async def request_logging_middleware(request: Request, call_next):
     req_id = str(uuid.uuid4())[:8]
     start = time.perf_counter()
+
+    # Request payload size guard against oversized JSON/flood requests
+    cl_header = request.headers.get("content-length")
+    if cl_header is not None:
+        try:
+            if int(cl_header) > settings.MAX_REQUEST_BODY_BYTES:
+                return JSONResponse(
+                    status_code=413,
+                    content={"detail": f"Request payload exceeds maximum limit ({settings.MAX_REQUEST_BODY_BYTES} bytes).", "request_id": req_id},
+                )
+        except ValueError:
+            return JSONResponse(status_code=400, content={"detail": "Invalid Content-Length header.", "request_id": req_id})
+
     try:
         response = await call_next(request)
         duration_ms = round((time.perf_counter() - start) * 1000.0, 2)
         response.headers["X-Request-ID"] = req_id
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
+        if request.url.path.startswith(f"{settings.API_V1_PREFIX}/auth"):
+            response.headers["Cache-Control"] = "no-store"
         logger.info(
             f"{request.method} {request.url.path} -> {response.status_code} ({duration_ms}ms)",
             extra={"request_id": req_id},
@@ -87,16 +115,25 @@ async def request_logging_middleware(request: Request, call_next):
 @app.get("/health", tags=["Health"])
 def health_check():
     db_ok = False
+    schema_revision = None
     try:
         with SessionLocal() as db:
             db.execute(text("SELECT 1"))
             db_ok = True
+            try:
+                rev_row = db.execute(text("SELECT version_num FROM alembic_version LIMIT 1")).first()
+                if rev_row:
+                    schema_revision = str(rev_row[0])
+            except Exception:
+                schema_revision = None
     except Exception:
         db_ok = False
     return {
         "status": "healthy" if db_ok else "degraded",
         "database_connected": db_ok,
+        "schema_revision": schema_revision,
         "app": settings.APP_NAME,
+        "app_env": settings.APP_ENV,
         "version": settings.APP_VERSION,
         "demonstration_mode": settings.ALLOW_SYNTHETIC_DEMO_DATA,
     }

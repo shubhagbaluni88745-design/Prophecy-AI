@@ -10,7 +10,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     libpq-dev \
     libgomp1 \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system appgroup \
+    && useradd --system --gid appgroup --no-create-home appuser
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
@@ -22,6 +24,9 @@ COPY ai_agent ./ai_agent
 COPY monitoring ./monitoring
 COPY scripts ./scripts
 
-RUN mkdir -p /app/data/raw /app/data/processed /app/models/artifacts /app/mlruns
+RUN mkdir -p /app/data/raw /app/data/processed /app/models/artifacts /app/mlruns /app/backups \
+    && chown -R appuser:appgroup /app
+
+USER appuser
 
 CMD ["python", "-m", "monitoring.worker"]

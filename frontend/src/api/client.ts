@@ -28,6 +28,9 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
   }
   const resp = await fetch(`${API_BASE}${path}`, { ...options, headers });
   if (!resp.ok) {
+    if (resp.status === 401 && token && !path.startsWith("/auth/")) {
+      setStoredAuth(null, null);
+    }
     let detail = `HTTP ${resp.status}`;
     try {
       const errBody = await resp.json();

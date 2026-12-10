@@ -1,27 +1,33 @@
 # PROPHECY AI — Property Intelligence, Forecasting & Market Surveillance System
 
-**PROPHECY AI** is an AI-powered Indian real-estate intelligence and predictive analytics platform built with **FastAPI**, **SQLAlchemy / Alembic**, **PostgreSQL + PostGIS** (with local SQLite fallback), **Scikit-learn / XGBoost / LightGBM / Statsmodels / SHAP / MLflow**, **APScheduler**, and **React + TypeScript + Tailwind CSS + Recharts + Leaflet**.
+**PROPHECY AI** is an India-focused real-estate intelligence, valuation, forecasting, geospatial analytics, investment analysis, scenario simulation, and AI research platform built with **FastAPI**, **SQLAlchemy / Alembic**, **PostgreSQL + PostGIS** (with SQLite dev fallback), **Scikit-learn / XGBoost / LightGBM / Statsmodels / SHAP / MLflow**, **APScheduler**, and **React + TypeScript + Tailwind CSS + Recharts + Leaflet**.
 
-> **Data Transparency Policy:** PROPHECY AI strictly separates asking listing prices, registered transaction prices, official market indices, model estimates, and synthetic demonstration data (`is_synthetic=True`, `data_origin="synthetic_demo"`). Cities and sources without verified live feeds are explicitly labeled (`demonstration_data_only`, `partial_data_available`, `data_collection_pending`, `adapter_only`, or `auth_required`).
+> **Data Transparency Policy:** PROPHECY AI strictly separates asking listing prices, registered transaction prices, official market indices, model estimates, hypothetical scenario simulations, and synthetic demonstration data (`is_synthetic=True`, `data_origin="synthetic_demo"`). Across the 27 tracked Indian cities, only the 5 Delhi NCR pilot cities currently contain 42-month synthetic demonstration series; remaining cities honestly display `partial_data_available` or `data_collection_pending` (`Forecast Unavailable`).
 
-## Core Capabilities
+## Core Platform Modules (15 Views)
 
-1. **12-Module Financial Intelligence UI (`frontend/`)**: Overview, Market Intelligence, Price Forecasting, Property Valuation, Locality Explorer (Leaflet Street & Satellite switcher), Market Surveillance, News & Infrastructure, AI Research Assistant, Alerts & Notifications, Data Reliability, Model Performance, and Settings.
-2. **India-Wide Geographical Hierarchy (`data_engine/`)**: `India → State/UT → City/District → Locality → Property`, structured for 27 Indian cities across Delhi NCR, Major Metros, and Emerging Tier-2 markets with explicit coverage indicators.
-3. **Data Engineering Pipeline (`data_engine/pipeline/`)**: Unit normalization (`sqm`/`sqyd` → `sqft`), validation & quarantine (`data_quality_results`), exact & near-duplicate listing detection, and provenance tracking.
-4. **Four Independent ML Engines (`ml_engine/`)**:
-   - **Engine A (Property Valuation)**: Linear Regression (Ridge baseline), Random Forest, XGBoost, and LightGBM/CatBoost trained with chronological 80/20 splits, conformal 80% prediction intervals, SHAP feature attribution, and MLflow experiment tracking.
-   - **Engine B (Market Forecasting)**: Holt-Winters Exponential Smoothing, SARIMAX/ARIMA, and XGBoost lag models evaluated via rolling-origin backtesting with strict data-sufficiency gates.
-   - **Engine C (Market Surveillance)**: Isolation Forest + locality Z-scores + QoQ change-point + listing-volume & staleness detectors distinguishing genuine market shifts from data-quality anomalies.
-   - **Engine D (Model Reliability & Drift)**: MAE, RMSE, MAPE, WAPE, R², directional accuracy, interval coverage, and PSI feature drift tracking.
-5. **Tool-Grounded AI Research Assistant (`ai_agent/`)**: Deterministic orchestrator executing 10 backend tools with Pydantic validation, prompt-injection sanitization, and autonomous-transaction refusal safeguards.
+1. **Overview**: Personalized hub (city context, model & data health summary, watchlists, saved searches, saved scenarios, and recent research reports), market indices, historical charts, and recent observations.
+2. **Market Intelligence**: City/locality trend analysis separating asking vs registered transactions and source attribution.
+3. **Price Forecasting (Engine B)**: ETS, SARIMAX, and XGBoost rolling-origin backtesting with baseline skill comparisons and data-sufficiency gates.
+4. **Property Valuation (Engine A)**: City-aware valuation across 5 modeled NCR cities (with explicit gating for 22 non-modeled cities), conformal intervals, and SHAP attribution.
+5. **Investment & Rental Yield**: Gross/net rental yield, EMI financing breakdown, and sensitivity matrices separating user assumptions from observations.
+6. **Scenario-Based Market Simulation**: Multi-variable stress simulator (rate bps, demand/supply, inflation, infrastructure timing, opex, vacancy) with preset comparisons, single-variable sensitivity decomposition, saved user scenarios, and hypothetical disclosures.
+7. **Locality Explorer**: Interactive Leaflet map (OpenStreetMap Street + Esri World Imagery Satellite switcher), DBSCAN clusters, price heatmaps, proximity radius analysis, and watchlist starring.
+8. **Locality Comparison**: Side-by-side cross-city comparison of up to 3 localities without arbitrary rankings.
+9. **Market Surveillance (Engine C)**: Isolation Forest & statistical anomaly detectors separating genuine market shifts from data-quality issues.
+10. **News & Infrastructure**: Tracked RSS developments and verified infrastructure proximity metadata (with SSRF guards and sanitization).
+11. **AI Research Assistant (`ai_agent/`)**: Evidence-grounded orchestrator executing 16 Pydantic-allowlisted backend tools, prompt-injection neutralization, saved report history archive, and PDF export.
+12. **Alerts & Notifications**: Rule-based threshold alerts, unread filters, bulk mark-all-read, demo-signal labeling, and deep links.
+13. **Data Reliability**: Data Source Registry, freshness tracking, quarantine audit, and weighted 5-dimension trust scorecard.
+14. **Model Performance & Drift (Engine D)**: Model registry evaluation metrics plus PSI/KS feature, prediction, and performance drift monitoring.
+15. **Settings & Personalization**: Account-synced default geography, theme contrast, density, notification preferences, saved searches, runtime posture, and env configuration reference.
 
-## Quick Start
+## Quick Start & Operations
 
-See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md), [docs/MULTI_CITY_EXPANSION.md](docs/MULTI_CITY_EXPANSION.md), and [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
+See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for production hardening, Alembic migrations, secrets generation, Docker deployment, backup/recovery, and known limitations.
 
 ```powershell
-# 1. Apply migrations, seed geography/demo data & train ML models
+# 1. Apply Alembic schema migrations, seed demo data & train ML models
 .\.venv\Scripts\alembic.exe upgrade head
 .\.venv\Scripts\python.exe scripts\seed_and_train.py
 

@@ -11,7 +11,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq-dev \
     libgomp1 \
     curl \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system appgroup \
+    && useradd --system --gid appgroup --no-create-home appuser
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
@@ -24,8 +26,11 @@ COPY monitoring ./monitoring
 COPY scripts ./scripts
 COPY alembic.ini ./alembic.ini
 
-RUN mkdir -p /app/data/raw /app/data/processed /app/models/artifacts /app/mlruns
+RUN mkdir -p /app/data/raw /app/data/processed /app/models/artifacts /app/mlruns /app/backups \
+    && chown -R appuser:appgroup /app
+
+USER appuser
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "alembic upgrade head && python scripts/seed_and_train.py && uvicorn backend.app.main:app --host 0.0.0.0 --port 8000"]
+CMD ["sh", "-c", "alembic upgrade head && if [ \"${AUTO_SEED_DEMO:-false}\" = \"true\" ]; then python scripts/seed_and_train.py; fi && exec uvicorn backend.app.main:app --host 0.0.0.0 --port 8000"]
