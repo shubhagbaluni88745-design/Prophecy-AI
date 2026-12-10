@@ -4,6 +4,7 @@ export type NavModule =
   | "forecasting"
   | "valuation"
   | "investment"
+  | "simulation"
   | "explorer"
   | "compare"
   | "surveillance"

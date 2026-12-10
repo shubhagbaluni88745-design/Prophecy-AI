@@ -113,6 +113,7 @@ const SUGGESTED_PROMPTS: PromptChip[] = [
   { category: "Valuation", text: "What is the estimated value of a 3 BHK 1600 sqft apartment in Dwarka?" },
   { category: "Forecast", text: "How reliable is the 12 month forecast for Gurugram?" },
   { category: "Yield", text: "What is the rental yield and historical appreciation in Noida Sector 150?" },
+  { category: "Scenario", text: "What happens if interest rates increase by 1% in Noida?" },
   { category: "Gating", text: "What is the forecast for Mumbai?" },
   { category: "Infra", text: "Which infrastructure developments affect Sector 150?" },
   { category: "Trust", text: "Check data freshness and source reliability for Noida" },
@@ -127,6 +128,7 @@ const REPORT_TYPES = [
   { id: "locality_comparison", label: "Locality Comparison" },
   { id: "investment_yield", label: "Investment & Rental Yield" },
   { id: "market_surveillance", label: "Market Surveillance" },
+  { id: "market_scenario", label: "Hypothetical Market Scenario" },
 ];
 
 function originBadgeTone(origin: string): "amber" | "teal" | "emerald" | "slate" {

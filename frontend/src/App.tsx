@@ -7,6 +7,7 @@ import {
   Bot,
   Calculator,
   Database,
+  FlaskConical,
   Globe2,
   Landmark,
   LayoutDashboard,
@@ -29,6 +30,7 @@ import { InvestmentYieldModule } from "./modules/InvestmentYieldModule";
 import { LocalityComparisonModule } from "./modules/LocalityComparisonModule";
 import { LocalityExplorerModule } from "./modules/LocalityExplorerModule";
 import { MarketIntelligenceModule } from "./modules/MarketIntelligenceModule";
+import { MarketSimulationModule } from "./modules/MarketSimulationModule";
 import { MarketSurveillanceModule } from "./modules/MarketSurveillanceModule";
 import { ModelPerformanceModule } from "./modules/ModelPerformanceModule";
 import { NewsInfraModule } from "./modules/NewsInfraModule";
@@ -44,6 +46,7 @@ const NAV_ITEMS: Array<{ id: NavModule; label: string; icon: React.ReactNode }> 
   { id: "forecasting", label: "Price Forecasting", icon: <TrendingUp className="w-4 h-4" /> },
   { id: "valuation", label: "Property Valuation", icon: <Calculator className="w-4 h-4" /> },
   { id: "investment", label: "Investment & Rental Yield", icon: <Landmark className="w-4 h-4" /> },
+  { id: "simulation", label: "Market Simulation", icon: <FlaskConical className="w-4 h-4" /> },
   { id: "explorer", label: "Locality Explorer", icon: <Globe2 className="w-4 h-4" /> },
   { id: "compare", label: "Locality Comparison", icon: <ArrowLeftRight className="w-4 h-4" /> },
   { id: "surveillance", label: "Market Surveillance", icon: <ShieldAlert className="w-4 h-4" /> },
@@ -128,6 +131,8 @@ export function App() {
             initialLocalityId={investmentScope.localityId}
           />
         );
+      case "simulation":
+        return <MarketSimulationModule user={user} geo={geo} />;
       case "explorer":
         return (
           <LocalityExplorerModule

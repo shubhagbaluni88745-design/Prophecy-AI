@@ -18,6 +18,7 @@ from ai_agent.schemas import (
     MarketReportToolInput,
     OfficialIndicesInput,
     PropertyValuationToolInput,
+    ScenarioToolInput,
     SurveillanceIntelligenceInput,
 )
 from backend.app.core.security import redact_sensitive_strings, sanitize_untrusted_document
@@ -40,6 +41,7 @@ from backend.app.services.investment import (
 )
 from data_engine.pipeline.trust_report import compute_data_trust_and_provenance_report
 from ml_engine.forecasting.forecaster import generate_market_forecast, get_city_forecast_coverage
+from ml_engine.simulation.scenario_engine import run_market_scenario_simulation
 from ml_engine.surveillance.intelligence import build_surveillance_intelligence
 from ml_engine.valuation.predictor import estimate_property_valuation
 
@@ -893,6 +895,62 @@ def tool_retrieve_data_trust_provenance(
     }
 
 
+def tool_run_market_scenario_simulation(
+    db: Session,
+    city_name: Optional[str] = None,
+    locality_name: Optional[str] = None,
+    interest_rate_delta_bps: float = 0.0,
+    property_demand_change_pct: float = 0.0,
+    housing_supply_change_pct: float = 0.0,
+    rental_demand_change_pct: float = 0.0,
+    infra_delay_months: int = 0,
+    operating_cost_change_pct: float = 0.0,
+    horizon_months: int = 12,
+) -> Dict[str, Any]:
+    validated = ScenarioToolInput(
+        city_name=_sanitize_arg_value(city_name),
+        locality_name=_sanitize_arg_value(locality_name),
+        interest_rate_delta_bps=interest_rate_delta_bps,
+        property_demand_change_pct=property_demand_change_pct,
+        housing_supply_change_pct=housing_supply_change_pct,
+        rental_demand_change_pct=rental_demand_change_pct,
+        infra_delay_months=infra_delay_months,
+        operating_cost_change_pct=operating_cost_change_pct,
+        horizon_months=horizon_months if horizon_months in {3, 6, 12, 24, 36} else 12,
+    )
+    loc = None
+    city = None
+    if validated.locality_name:
+        loc = db.query(Locality).filter(Locality.name.ilike(f"%{validated.locality_name}%")).first()
+        if loc:
+            city = db.query(City).filter(City.id == loc.city_id).first()
+    if city is None and validated.city_name:
+        city = db.query(City).filter(City.name.ilike(f"%{validated.city_name}%")).first()
+    if city is None:
+        city = db.query(City).filter(City.name == "Noida").first() or db.query(City).first()
+    if city is None:
+        return {"simulation_status": "unavailable", "reason": "No city records available."}
+
+    return run_market_scenario_simulation(
+        db=db,
+        assumptions={
+            "city_id": city.id,
+            "locality_id": loc.id if loc else None,
+            "property_segment": "residential",
+            "property_type": "apartment",
+            "horizon_months": validated.horizon_months,
+            "interest_rate_delta_bps": validated.interest_rate_delta_bps,
+            "property_demand_change_pct": validated.property_demand_change_pct,
+            "housing_supply_change_pct": validated.housing_supply_change_pct,
+            "rental_demand_change_pct": validated.rental_demand_change_pct,
+            "infra_delay_months": validated.infra_delay_months,
+            "operating_cost_change_pct": validated.operating_cost_change_pct,
+        },
+        scenario_name="Assistant Hypothetical Scenario",
+        include_comparison=True,
+    )
+
+
 class EmptyInput(BaseModel):
     pass
 
@@ -973,6 +1031,11 @@ TOOL_REGISTRY: Dict[str, Tuple[Type[BaseModel], Callable[..., Dict[str, Any]], s
         DataTrustToolInput,
         tool_retrieve_data_trust_provenance,
         "Retrieve Phase 1 Data Trust & Provenance Centre report: source verification status, data-quality scores, quarantine counts, and city coverage.",
+    ),
+    "run_market_scenario_simulation": (
+        ScenarioToolInput,
+        tool_run_market_scenario_simulation,
+        "Run a hypothetical stress scenario (interest rate, demand/supply, infrastructure delay, operating costs) and compare Baseline vs Conservative vs Optimistic outcomes.",
     ),
 }
 

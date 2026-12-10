@@ -130,3 +130,15 @@ class InvestmentYieldToolInput(BaseModel):
 
 class DataTrustToolInput(BaseModel):
     city_name: Optional[str] = Field(default=None, max_length=80)
+
+
+class ScenarioToolInput(BaseModel):
+    city_name: Optional[str] = Field(default=None, max_length=80)
+    locality_name: Optional[str] = Field(default=None, max_length=100)
+    interest_rate_delta_bps: float = Field(default=0.0, ge=-400.0, le=500.0)
+    property_demand_change_pct: float = Field(default=0.0, ge=-40.0, le=40.0)
+    housing_supply_change_pct: float = Field(default=0.0, ge=-40.0, le=40.0)
+    rental_demand_change_pct: float = Field(default=0.0, ge=-40.0, le=40.0)
+    infra_delay_months: int = Field(default=0, ge=-24, le=60)
+    operating_cost_change_pct: float = Field(default=0.0, ge=-30.0, le=60.0)
+    horizon_months: int = Field(default=12)

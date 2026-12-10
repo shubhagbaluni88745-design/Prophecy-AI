@@ -158,7 +158,7 @@ class InvestmentAnalysisRequest(BaseModel):
 class ResearchReportRequest(BaseModel):
     report_type: str = Field(
         ...,
-        pattern="^(city_market|locality_intelligence|property_valuation|forecast_analysis|locality_comparison|investment_yield|market_surveillance)$",
+        pattern="^(city_market|locality_intelligence|property_valuation|forecast_analysis|locality_comparison|investment_yield|market_surveillance|market_scenario)$",
     )
     city_id: Optional[int] = Field(default=None, ge=1)
     locality_id: Optional[int] = Field(default=None, ge=1)
@@ -172,6 +172,7 @@ class ResearchReportRequest(BaseModel):
     built_up_area_sqft: Optional[float] = Field(default=1500.0, gt=150.0, le=50000.0)
     purchase_price_inr: Optional[float] = Field(default=None, gt=0.0, le=10_000_000_000.0)
     expected_monthly_rent_inr: Optional[float] = Field(default=None, ge=0.0, le=50_000_000.0)
+    scenario_assumptions: Optional[Dict[str, Any]] = None
 
     @field_validator("horizon_months")
     @classmethod
@@ -179,3 +180,63 @@ class ResearchReportRequest(BaseModel):
         if v not in {3, 6, 12, 24, 36}:
             raise ValueError("horizon_months must be one of 3, 6, 12, 24, 36")
         return v
+
+
+class ScenarioAssumptions(BaseModel):
+    city_id: int = Field(..., ge=1)
+    locality_id: Optional[int] = Field(default=None, ge=1)
+    compare_locality_ids: List[int] = Field(default_factory=list, max_length=3)
+    property_segment: str = Field(default="residential", pattern="^(residential|commercial)$")
+    property_type: str = Field(
+        default="apartment",
+        pattern="^(apartment|builder_floor|independent_house|villa|plot)$",
+    )
+    horizon_months: int = Field(default=12)
+
+    # Macroeconomic & market stress variables (explicit user assumptions)
+    interest_rate_delta_bps: float = Field(default=0.0, ge=-400.0, le=500.0)
+    property_demand_change_pct: float = Field(default=0.0, ge=-40.0, le=40.0)
+    housing_supply_change_pct: float = Field(default=0.0, ge=-40.0, le=40.0)
+    rental_demand_change_pct: float = Field(default=0.0, ge=-40.0, le=40.0)
+    infra_delay_months: int = Field(default=0, ge=-24, le=60)
+    operating_cost_change_pct: float = Field(default=0.0, ge=-30.0, le=60.0)
+    inflation_delta_pct: float = Field(default=0.0, ge=-5.0, le=10.0)
+    vacancy_rate_delta_pp: float = Field(default=0.0, ge=-15.0, le=30.0)
+    locality_custom_adjustment_pct: float = Field(default=0.0, ge=-30.0, le=30.0)
+
+    # Optional asset parameters (user assumptions for rental/cash-flow simulation)
+    built_up_area_sqft: float = Field(default=1500.0, gt=150.0, le=50000.0)
+    purchase_price_inr: Optional[float] = Field(default=None, gt=0.0, le=10_000_000_000.0)
+    expected_monthly_rent_inr: Optional[float] = Field(default=None, ge=0.0, le=50_000_000.0)
+    base_vacancy_rate_pct: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    monthly_maintenance_inr: Optional[float] = Field(default=None, ge=0.0, le=5_000_000.0)
+    annual_property_tax_inr: Optional[float] = Field(default=None, ge=0.0, le=50_000_000.0)
+    use_financing: bool = False
+    down_payment_inr: Optional[float] = Field(default=None, ge=0.0, le=10_000_000_000.0)
+    base_interest_rate_pct: Optional[float] = Field(default=None, ge=0.0, le=40.0)
+    loan_tenure_years: Optional[int] = Field(default=None, ge=1, le=40)
+
+    @field_validator("horizon_months")
+    @classmethod
+    def check_scenario_horizon(cls, v: int) -> int:
+        if v not in {3, 6, 12, 24, 36}:
+            raise ValueError("horizon_months must be one of 3, 6, 12, 24, 36")
+        return v
+
+
+class ScenarioRunRequest(BaseModel):
+    scenario_name: str = Field(default="Custom Scenario", min_length=1, max_length=100)
+    assumptions: ScenarioAssumptions
+    include_comparison: bool = True
+
+
+class ScenarioSaveRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=120)
+    notes: str = Field(default="", max_length=500)
+    assumptions: ScenarioAssumptions
+
+
+class ScenarioUpdateRequest(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=2, max_length=120)
+    notes: Optional[str] = Field(default=None, max_length=500)
+    assumptions: Optional[ScenarioAssumptions] = None

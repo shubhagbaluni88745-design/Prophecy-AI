@@ -32,6 +32,7 @@ from backend.app.services.investment import (
     get_locality_investment_context,
 )
 from ml_engine.forecasting.forecaster import generate_market_forecast
+from ml_engine.simulation.scenario_engine import run_market_scenario_simulation
 from ml_engine.surveillance.intelligence import build_surveillance_intelligence
 from ml_engine.valuation.predictor import estimate_property_valuation
 
@@ -437,6 +438,36 @@ def build_research_report(
         limitations.append(intel.get("non_causation_disclosure") or "Infrastructure proximity never establishes causation.")
         exec_summary = f"Market Surveillance Report for {scope_label}: {len(anomalies)} anomalies inspected, separating data_quality vs market_shift."
         methodology_notes.append("IsolationForest + MAD Z-Score + DBSCAN spatial clustering + QoQ change-point detector validation.")
+
+    elif rtype == "market_scenario":
+        sc_assump = dict(payload.get("scenario_assumptions") or {})
+        sc_assump.setdefault("city_id", city.id if city else 1)
+        if loc and "locality_id" not in sc_assump:
+            sc_assump["locality_id"] = loc.id
+        sc_assump.setdefault("horizon_months", horizon)
+        sim = run_market_scenario_simulation(db, assumptions=sc_assump, scenario_name=f"Report Scenario ({scope_label})", include_comparison=True)
+        if sim.get("simulation_status") == "unavailable":
+            key_findings.append({"text": sim.get("unavailable_reason") or "Scenario unavailable.", "fact_type": "unavailable"})
+            exec_summary = f"Hypothetical Market Scenario Report withheld for {scope_label}: insufficient baseline data."
+        else:
+            so = sim["scenario_outputs"]
+            model_info = sim["baseline_anchor"].get("forecast_model_info")
+            key_findings.append(
+                {
+                    "text": f"Projected Hypothetical PSF ({horizon}m): ₹{so['projected_psf_inr']:,.0f}/sqft ({so['price_adjustment_pct']:+.2f}% vs baseline anchor ₹{so['anchor_psf_inr']:,.0f}/sqft).",
+                    "fact_type": "hypothetical_scenario",
+                }
+            )
+            for cr in sim.get("scenario_comparison") or []:
+                chart_series.append(
+                    {"label": cr["scenario_label"][:18], "primary_value": cr["projected_psf_inr"], "secondary_value": None, "series_a": "Scenario PSF (INR/sqft)"}
+                )
+                metrics_table.append(
+                    {"metric": cr["scenario_label"], "value": f"₹{cr['projected_psf_inr']:,.0f}", "unit": "INR/sqft", "origin": "hypothetical_scenario", "period": f"{horizon}m horizon"}
+                )
+            exec_summary = f"Hypothetical Scenario Comparison Report for {scope_label} (NOT a forecast or market fact)."
+        limitations.extend(sim.get("limitations") or [])
+        methodology_notes.append("Combines Engine A/B baseline anchors, parameterized stress coefficients, and Phase 4 deterministic yield math.")
 
     return {
         "report_id": str(uuid.uuid4())[:12],

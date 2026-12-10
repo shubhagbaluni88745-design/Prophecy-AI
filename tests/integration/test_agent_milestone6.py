@@ -11,7 +11,7 @@ def test_agent_tools_catalog_and_controlled_validation(client: TestClient):
     res = client.get("/api/v1/agent/tools")
     assert res.status_code == 200
     body = res.json()
-    assert body["count"] == 15
+    assert body["count"] == 16
     names = {t["name"] for t in body["tools"]}
     assert {
         "search_cities_and_localities",
@@ -22,6 +22,7 @@ def test_agent_tools_catalog_and_controlled_validation(client: TestClient):
         "check_data_freshness",
         "analyze_investment_yield",
         "retrieve_data_trust_provenance",
+        "run_market_scenario_simulation",
     }.issubset(names)
 
     with SessionLocal() as db:

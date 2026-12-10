@@ -29,6 +29,17 @@ export interface HeatmapPoint {
   is_synthetic: boolean;
 }
 
+export interface ScenarioMapPoint {
+  locality_id: number;
+  locality_name: string;
+  latitude: number;
+  longitude: number;
+  baseline_psf_inr: number;
+  scenario_psf_inr: number;
+  price_adjustment_pct: number;
+  is_synthetic: boolean;
+}
+
 interface LeafletMapProps {
   localities: LocalityItem[];
   selectedId: number | null;
@@ -49,6 +60,7 @@ interface LeafletMapProps {
   showClusters?: boolean;
   showInfra?: boolean;
   showBoundaries?: boolean;
+  scenarioPoints?: ScenarioMapPoint[];
 }
 
 function heatColor(intensity: number): string {
@@ -78,6 +90,7 @@ export const LeafletMap: React.FC<LeafletMapProps> = ({
   showClusters = false,
   showInfra = true,
   showBoundaries = true,
+  scenarioPoints = [],
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -262,6 +275,25 @@ export const LeafletMap: React.FC<LeafletMapProps> = ({
       });
     }
 
+    if (scenarioPoints.length > 0) {
+      scenarioPoints.forEach((sp) => {
+        const up = sp.price_adjustment_pct >= 0;
+        const color = up ? "#2dd4bf" : "#fb7185";
+        L.circle([sp.latitude, sp.longitude], {
+          radius: 1700,
+          color,
+          weight: 2,
+          dashArray: "5 3",
+          fillColor: color,
+          fillOpacity: 0.16,
+        })
+          .bindPopup(
+            `<div><strong>${sp.locality_name} (Hypothetical)</strong><br/>Baseline: ${formatPSF(sp.baseline_psf_inr)}<br/>Scenario: <b>${formatPSF(sp.scenario_psf_inr)}</b> (${sp.price_adjustment_pct >= 0 ? "+" : ""}${sp.price_adjustment_pct}%)</div>`
+          )
+          .addTo(lg);
+      });
+    }
+
     if (showInfra) {
       infraProjects.forEach((p) => {
         if (p.latitude != null && p.longitude != null) {
@@ -328,6 +360,7 @@ export const LeafletMap: React.FC<LeafletMapProps> = ({
     showClusters,
     showInfra,
     showBoundaries,
+    scenarioPoints,
   ]);
 
   // Move map to newly selected city without recreating the map or active tile layer

@@ -138,6 +138,45 @@ def _extract_investment_numbers(query: str) -> Tuple[Optional[float], Optional[f
     return purchase, rent
 
 
+def _extract_scenario_assumptions(query: str) -> Dict[str, Any]:
+    q = query.lower()
+    rate_bps = 0.0
+    m_bps = re.search(r"([+-]?\d+(?:\.\d+)?)\s*bps", q)
+    m_rate = re.search(r"interest\s*rates?\s*(?:increase|rise|up|hike|by|\+)?\s*(?:by\s*)?(\d+(?:\.\d+)?)\s*%", q)
+    m_rate_drop = re.search(r"interest\s*rates?\s*(?:decrease|drop|cut|fall)\s*(?:by\s*)?(\d+(?:\.\d+)?)\s*%", q)
+    if m_bps:
+        rate_bps = float(m_bps.group(1))
+    elif m_rate_drop:
+        rate_bps = -float(m_rate_drop.group(1)) * 100.0
+    elif m_rate:
+        rate_bps = float(m_rate.group(1)) * 100.0
+    elif "interest rate" in q and ("increase" in q or "hike" in q):
+        rate_bps = 100.0
+
+    infra_delay = 0
+    if "delay" in q:
+        m_del = re.search(r"(\d{1,2})\s*(?:month|months|m)\s*delay|delay[^\d]{0,12}(\d{1,2})\s*(?:month|months|yr|year)", q)
+        if m_del:
+            num = int(m_del.group(1) or m_del.group(2))
+            infra_delay = num * 12 if "yr" in q or "year" in q else num
+        else:
+            infra_delay = 12
+
+    demand_chg = 0.0
+    if "demand" in q and ("increase" in q or "surge" in q):
+        m_d = re.search(r"demand[^\d]{0,15}(\d+(?:\.\d+)?)\s*%", q)
+        demand_chg = float(m_d.group(1)) if m_d else 10.0
+    elif "demand" in q and ("drop" in q or "decrease" in q or "slow" in q):
+        m_d = re.search(r"demand[^\d]{0,15}(\d+(?:\.\d+)?)\s*%", q)
+        demand_chg = -(float(m_d.group(1)) if m_d else 10.0)
+
+    return {
+        "interest_rate_delta_bps": rate_bps,
+        "infra_delay_months": infra_delay,
+        "property_demand_change_pct": demand_chg,
+    }
+
+
 def _detect_source_discrepancies(tool_outputs: Dict[str, Any]) -> List[str]:
     """Detects divergence between asking prices vs registered deeds and synthetic vs official portals."""
     discrepancies: List[str] = []
@@ -609,6 +648,81 @@ def run_agent_query(
                     )
                 )
         limitations.extend(comp.get("comparability_warnings", []))
+
+    elif any(
+        k in q_lower
+        for k in [
+            "scenario",
+            "what if",
+            "what happens if",
+            "interest rate",
+            "rate increase",
+            "infrastructure delay",
+            "infra delay",
+            "conservative and optimistic",
+            "optimistic vs conservative",
+            "largest effect",
+            "simulate",
+        ]
+    ):
+        intent = "market_scenario_simulation"
+        loc_target = active_locs[0] if active_locs else None
+        city_target = active_cities[0] if active_cities else unmapped_candidate
+        s_params = _extract_scenario_assumptions(clean_query)
+        scen_args = {
+            "city_name": city_target,
+            "locality_name": loc_target,
+            "interest_rate_delta_bps": s_params["interest_rate_delta_bps"],
+            "infra_delay_months": s_params["infra_delay_months"],
+            "property_demand_change_pct": s_params["property_demand_change_pct"],
+            "horizon_months": _extract_horizon(clean_query),
+        }
+        st_sc, sc_res = execute_controlled_tool(db, "run_market_scenario_simulation", scen_args)
+        tools_trace.append(
+            ToolCallTrace(
+                tool_name="run_market_scenario_simulation",
+                arguments={k: v for k, v in scen_args.items() if v is not None},
+                status=st_sc,
+                summary=f"Hypothetical simulation status={sc_res.get('simulation_status')}.",
+            )
+        )
+        tool_outputs["scenario"] = {k: v for k, v in sc_res.items() if k != "locality_scenarios"}
+        if sc_res.get("simulation_status") == "unavailable":
+            reason = sc_res.get("unavailable_reason") or "Scenario simulation unavailable for target geography."
+            key_findings.append(reason)
+            refusal_note = refusal_note or reason
+        else:
+            so = sc_res.get("scenario_outputs") or {}
+            anchor = sc_res.get("baseline_anchor") or {}
+            key_findings.append(
+                f"HYPOTHETICAL SCENARIO ({sc_res['geography']['city_name']}): Baseline anchor "
+                f"{_fmt_inr(anchor.get('observed_baseline_psf_inr'), '/sqft')} -> Projected "
+                f"{_fmt_inr(so.get('projected_psf_inr'), '/sqft')} ({so.get('price_adjustment_pct', 0):+.2f}%)."
+            )
+            for row in (sc_res.get("scenario_comparison") or []):
+                if row["scenario_kind"] in {"conservative_preset", "optimistic_preset"}:
+                    key_findings.append(
+                        f"{row['scenario_label']}: {_fmt_inr(row['projected_psf_inr'], '/sqft')} "
+                        f"({row['price_adjustment_pct']:+.2f}% vs baseline)."
+                    )
+            top_sens = (sc_res.get("sensitivity_decomposition") or [])[:2]
+            if top_sens:
+                sens_desc = ", ".join(f"{s['label']} ({s['price_adjustment_pct']:+.2f}%)" for s in top_sens)
+                key_findings.append(f"Largest active scenario drivers: {sens_desc}.")
+            if anchor.get("forecast_model_info"):
+                model_info_out = anchor["forecast_model_info"]
+            citations.append(
+                AgentCitation(
+                    source="PROPHECY Phase 7 Scenario Simulation Engine",
+                    data_origin="hypothetical_scenario",
+                    verification_status=anchor.get("data_origin"),
+                    observation_period=anchor.get("observed_period"),
+                    timestamp=sc_res.get("generated_at"),
+                    note="Hypothetical stress calculation overlaid on baseline data; NOT a verified market fact.",
+                )
+            )
+        limitations.extend(sc_res.get("limitations") or [])
+        limitations.append("All simulated results represent hypothetical scenarios based on user-configured assumptions.")
 
     elif any(k in q_lower for k in ["which cities", "supported cities", "search city", "search localit", "coverage", "pin code", "pincode", "list cities", "data availability"]):
         intent = "city_locality_search"
