@@ -98,12 +98,16 @@ interface ValuationResponse {
   is_simulated_estimate: boolean;
 }
 
-export const PropertyValuationModule: React.FC<{ geo: GeoHierarchy | null }> = ({ geo }) => {
+export const PropertyValuationModule: React.FC<{
+  geo: GeoHierarchy | null;
+  initialCityId?: number | null;
+  initialLocalityId?: number | null;
+}> = ({ geo, initialCityId = null, initialLocalityId = null }) => {
   const [coverage, setCoverage] = useState<ValuationCoverageResponse | null>(null);
   const [showCoverageTable, setShowCoverageTable] = useState(false);
 
-  const [cityId, setCityId] = useState<string>("");
-  const [localityId, setLocalityId] = useState<string>("");
+  const [cityId, setCityId] = useState<string>(initialCityId ? String(initialCityId) : "");
+  const [localityId, setLocalityId] = useState<string>(initialLocalityId ? String(initialLocalityId) : "");
   const [propertySegment, setPropertySegment] = useState("residential");
   const [propertyType, setPropertyType] = useState("apartment");
   const [builtUp, setBuiltUp] = useState(1650);

@@ -9,12 +9,12 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { ArrowLeftRight, Compass, Info, Landmark, Layers, RotateCcw, Search, ShieldAlert, Train } from "lucide-react";
+import { ArrowLeftRight, Bookmark, Compass, Info, Landmark, Layers, RotateCcw, Search, ShieldAlert, Star, Train } from "lucide-react";
 import { apiFetch, formatINR, formatPSF } from "../api/client";
 import { AvailabilityBadge, Badge, OriginBadge } from "../components/Badge";
 import { CitySelector } from "../components/CitySelector";
 import { HeatmapMetric, HeatmapPoint, LeafletMap } from "../components/LeafletMap";
-import { CityItem, GeoHierarchy, LocalityItem } from "../types/api";
+import { AuthUser, CityItem, GeoHierarchy, LocalityItem } from "../types/api";
 
 interface LocalityDetailResponse {
   locality: LocalityItem & {
@@ -154,14 +154,28 @@ interface GeospatialAnalysisResponse {
 }
 
 export const LocalityExplorerModule: React.FC<{
+  user?: AuthUser | null;
   geo?: GeoHierarchy | null;
   compareIds?: number[];
+  initialCityId?: number | null;
+  initialLocalityId?: number | null;
   onToggleCompare?: (id: number) => void;
   onOpenCompare?: () => void;
   onOpenInvestment?: (cityId: number | null, localityId: number | null) => void;
-}> = ({ geo = null, compareIds = [], onToggleCompare, onOpenCompare, onOpenInvestment }) => {
+}> = ({
+  user = null,
+  geo = null,
+  compareIds = [],
+  initialCityId = null,
+  initialLocalityId = null,
+  onToggleCompare,
+  onOpenCompare,
+  onOpenInvestment,
+}) => {
   const [cities, setCities] = useState<CityItem[]>(geo?.cities || []);
-  const [selectedCityId, setSelectedCityId] = useState<number | null>(null);
+  const [selectedCityId, setSelectedCityId] = useState<number | null>(initialCityId);
+  const [watchlistIds, setWatchlistIds] = useState<Record<number, number>>({});
+  const [explorerFeedback, setExplorerFeedback] = useState<string | null>(null);
   const [focusCenter, setFocusCenter] = useState<{
     lat: number;
     lon: number;
@@ -178,7 +192,7 @@ export const LocalityExplorerModule: React.FC<{
   const [growthCat, setGrowthCat] = useState("");
 
   const [localities, setLocalities] = useState<LocalityItem[]>([]);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [selectedId, setSelectedId] = useState<number | null>(initialLocalityId);
   const [detail, setDetail] = useState<LocalityDetailResponse | null>(null);
   const [infra, setInfra] = useState<InfraItem[]>([]);
   const [loadingList, setLoadingList] = useState(false);
@@ -194,6 +208,68 @@ export const LocalityExplorerModule: React.FC<{
   const [geoError, setGeoError] = useState<string | null>(null);
 
   const cardRefs = useRef<Record<number, HTMLDivElement | null>>({});
+
+  useEffect(() => {
+    if (!user) {
+      setWatchlistIds({});
+      return;
+    }
+    apiFetch<{ items: Array<{ id: number; locality_id: number }> }>("/workspace/watchlist")
+      .then((res) => {
+        const map: Record<number, number> = {};
+        for (const w of res.items || []) map[w.locality_id] = w.id;
+        setWatchlistIds(map);
+      })
+      .catch(() => {});
+  }, [user?.id]);
+
+  const toggleWatchlist = async (locId: number) => {
+    if (!user) return;
+    setExplorerFeedback(null);
+    const existingId = watchlistIds[locId];
+    try {
+      if (existingId) {
+        await apiFetch(`/workspace/watchlist/${existingId}`, { method: "DELETE" });
+        setWatchlistIds((prev) => {
+          const next = { ...prev };
+          delete next[locId];
+          return next;
+        });
+        setExplorerFeedback("Removed from Watchlist.");
+      } else {
+        const res = await apiFetch<{ id: number }>("/workspace/watchlist", {
+          method: "POST",
+          body: JSON.stringify({ locality_id: locId, notes: "Added from Locality Explorer" }),
+        });
+        setWatchlistIds((prev) => ({ ...prev, [locId]: res.id }));
+        setExplorerFeedback("Saved to Watchlist.");
+      }
+    } catch (err) {
+      setExplorerFeedback(`Watchlist update failed: ${(err as Error).message}`);
+    }
+  };
+
+  const handleSaveExplorerSearch = async () => {
+    if (!user) return;
+    const label = `${selectedCity?.name || "All India"}${search ? ` (${search})` : ""} Explorer View`;
+    try {
+      await apiFetch("/workspace/searches", {
+        method: "POST",
+        body: JSON.stringify({
+          name: label.slice(0, 120),
+          target_module: "explorer",
+          city_id: selectedCityId,
+          locality_id: selectedId,
+          property_category: category || "apartment",
+          property_segment: segment || "residential",
+          filters: { search, priceBand, infraKm, growthCat },
+        }),
+      });
+      setExplorerFeedback(`Saved search "${label}".`);
+    } catch (err) {
+      setExplorerFeedback(`Save search failed: ${(err as Error).message}`);
+    }
+  };
 
   // Keep cities synchronized with geo prop or fetch directly when rendered standalone
   useEffect(() => {
@@ -680,7 +756,30 @@ export const LocalityExplorerModule: React.FC<{
                   </span>
                 </div>
               </div>
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2 flex-wrap">
+                {user && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => toggleWatchlist(detail.locality.id)}
+                      className={`px-2.5 py-1 rounded border text-[11px] font-medium flex items-center gap-1 ${
+                        watchlistIds[detail.locality.id]
+                          ? "bg-amber-500/20 border-amber-500/40 text-amber-200"
+                          : "bg-navy-950 border-slate-700 hover:border-amber-500/40 text-slate-200"
+                      }`}
+                    >
+                      <Star className="w-3 h-3" />
+                      {watchlistIds[detail.locality.id] ? "Saved in Watchlist" : "Save to Watchlist"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSaveExplorerSearch}
+                      className="px-2.5 py-1 rounded bg-navy-950 border border-slate-700 hover:border-teal-500/40 text-[11px] font-medium text-slate-200 flex items-center gap-1"
+                    >
+                      <Bookmark className="w-3 h-3 text-teal-400" /> Save Search
+                    </button>
+                  </>
+                )}
                 {onOpenInvestment && (
                   <button
                     type="button"
@@ -690,6 +789,7 @@ export const LocalityExplorerModule: React.FC<{
                     <Landmark className="w-3 h-3" /> Analyze Yield
                   </button>
                 )}
+                {explorerFeedback && <span className="text-[11px] text-teal-300">{explorerFeedback}</span>}
                 <div className="text-[11px] text-slate-400 text-right">
                   <div>Data Freshness</div>
                   <div className="font-mono text-slate-200">

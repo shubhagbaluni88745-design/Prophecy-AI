@@ -99,12 +99,16 @@ interface ForecastResponse {
   limitations: string[];
 }
 
-export const PriceForecastingModule: React.FC<{ geo: GeoHierarchy | null }> = ({ geo }) => {
+export const PriceForecastingModule: React.FC<{
+  geo: GeoHierarchy | null;
+  initialCityId?: number | null;
+  initialLocalityId?: number | null;
+}> = ({ geo, initialCityId = null, initialLocalityId = null }) => {
   const [coverage, setCoverage] = useState<ForecastCoverageResponse | null>(null);
   const [showCoverage, setShowCoverage] = useState(false);
 
-  const [cityId, setCityId] = useState<string>("");
-  const [localityId, setLocalityId] = useState<string>("");
+  const [cityId, setCityId] = useState<string>(initialCityId ? String(initialCityId) : "");
+  const [localityId, setLocalityId] = useState<string>(initialLocalityId ? String(initialLocalityId) : "");
   const [segment, setSegment] = useState<string>("residential");
   const [category, setCategory] = useState<string>("apartment");
   const [obsType, setObsType] = useState<string>("asking_price");

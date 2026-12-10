@@ -14,6 +14,7 @@ import {
   AlertTriangle,
   Bookmark,
   Edit3,
+  FileDown,
   FlaskConical,
   Info,
   RotateCcw,
@@ -126,13 +127,16 @@ interface SimulationResponse {
 export const MarketSimulationModule: React.FC<{
   user: AuthUser | null;
   geo?: GeoHierarchy | null;
-}> = ({ user, geo = null }) => {
+  initialCityId?: number | null;
+  initialLocalityId?: number | null;
+  initialScenarioId?: number | null;
+}> = ({ user, geo = null, initialCityId = null, initialLocalityId = null, initialScenarioId = null }) => {
   const [internalGeo, setInternalGeo] = useState<GeoHierarchy | null>(geo);
   const activeGeo = geo || internalGeo;
 
   const [scenarioName, setScenarioName] = useState("Rate Hike & Supply Test");
-  const [cityId, setCityId] = useState<string>("");
-  const [localityId, setLocalityId] = useState<string>("");
+  const [cityId, setCityId] = useState<string>(initialCityId ? String(initialCityId) : "");
+  const [localityId, setLocalityId] = useState<string>(initialLocalityId ? String(initialLocalityId) : "");
   const [horizonMonths, setHorizonMonths] = useState<number>(12);
 
   // 9 Explicit Scenario Assumptions
@@ -160,6 +164,7 @@ export const MarketSimulationModule: React.FC<{
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
   const [renameId, setRenameId] = useState<number | null>(null);
   const [renameText, setRenameText] = useState<string>("");
+  const [pdfExporting, setPdfExporting] = useState<boolean>(false);
 
   useEffect(() => {
     if (!geo && !internalGeo) {
@@ -382,6 +387,52 @@ export const MarketSimulationModule: React.FC<{
     }
   };
 
+  useEffect(() => {
+    if (initialScenarioId && user) {
+      void restoreSaved(initialScenarioId);
+    }
+  }, [initialScenarioId, user?.id]);
+
+  const handleExportPdf = async () => {
+    if (!cityId) return;
+    setPdfExporting(true);
+    setSaveMsg(null);
+    try {
+      const token = localStorage.getItem("prophecy_token");
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+      const resp = await fetch("/api/v1/agent/reports/export-pdf", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          report_type: "market_scenario",
+          city_id: Number(cityId),
+          locality_id: localityId ? Number(localityId) : null,
+          horizon_months: horizonMonths,
+          scenario_assumptions: buildAssumptionsPayload(),
+        }),
+      });
+      if (!resp.ok) {
+        const errBody = await resp.json().catch(() => ({}));
+        throw new Error(errBody.detail || `PDF export failed (HTTP ${resp.status}). Sign in required.`);
+      }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `prophecy_scenario_${cityId}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setSaveMsg("Hypothetical scenario PDF exported.");
+    } catch (err) {
+      setSaveMsg((err as Error).message);
+    } finally {
+      setPdfExporting(false);
+    }
+  };
+
   const so = result?.scenario_outputs;
   const fin = so?.financial_outputs;
   const anchor = result?.baseline_anchor;
@@ -548,6 +599,14 @@ export const MarketSimulationModule: React.FC<{
               <Bookmark className="w-3.5 h-3.5" /> Save Scenario
             </button>
           </div>
+          <button
+            type="button"
+            onClick={handleExportPdf}
+            disabled={!user || !cityId || pdfExporting}
+            className="w-full py-1.5 rounded bg-navy-950 border border-sky-500/40 hover:border-sky-400 text-sky-200 font-medium flex items-center justify-center gap-1.5 disabled:opacity-40"
+          >
+            <FileDown className="w-3.5 h-3.5" /> {pdfExporting ? "Generating PDF..." : "Export Hypothetical Scenario PDF"}
+          </button>
 
           {saveMsg && <div className="p-2 rounded bg-navy-950 border border-slate-700 text-[11px] text-teal-200">{saveMsg}</div>}
           {error && (

@@ -206,6 +206,8 @@ def get_market_overview(db: Session = Depends(get_db)):
     recent_observations = [
         {
             "id": o.id,
+            "city_id": c.id,
+            "locality_id": l.id,
             "city": c.name,
             "locality": l.name,
             "observation_type": o.observation_type,

@@ -20,6 +20,7 @@ def list_alerts(db: Session = Depends(get_db)):
         .order_by(desc(Alert.created_at))
         .all()
     )
+    alert_map = {a.id: a for a, _, _ in alerts}
     notifications = (
         db.query(Notification)
         .order_by(desc(Notification.created_at))
@@ -45,16 +46,20 @@ def list_alerts(db: Session = Depends(get_db)):
             for a, c, l in alerts
         ],
         "notifications": [
-            {
+            (lambda linked_alert, meta: {
                 "id": n.id,
                 "alert_id": n.alert_id,
                 "title": n.title,
                 "message": n.message,
                 "severity": n.severity,
                 "is_read": n.is_read,
-                "metadata": n.metadata_json,
+                "city_id": meta.get("city_id") or (linked_alert.city_id if linked_alert else None),
+                "locality_id": meta.get("locality_id") or (linked_alert.locality_id if linked_alert else None),
+                "target_module": meta.get("target_module") or ("explorer" if (meta.get("locality_id") or (linked_alert and linked_alert.locality_id)) else "surveillance"),
+                "is_demonstration": bool(meta.get("is_demonstration", meta.get("data_origin") == "synthetic_demo" or "synthetic" in n.title.lower() or "demo" in n.title.lower())),
+                "metadata": meta,
                 "created_at": n.created_at.isoformat(),
-            }
+            })(alert_map.get(n.alert_id) if n.alert_id else None, n.metadata_json or {})
             for n in notifications
         ],
     }
@@ -106,12 +111,28 @@ def create_alert(
 @router.patch("/notifications/{notification_id}/read")
 def mark_notification_read(
     notification_id: int,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles("viewer", "analyst", "admin")),
+    current_user: User = Depends(require_roles("viewer", "analyst", "admin")),
 ):
     n = db.query(Notification).filter(Notification.id == notification_id).first()
     if not n:
         raise HTTPException(status_code=404, detail="Notification not found.")
     n.is_read = True
     db.commit()
+    record_audit_log(db, request, action="mark_notification_read", resource=f"/alerts/notifications/{notification_id}", user=current_user)
     return {"id": n.id, "is_read": True}
+
+
+@router.patch("/notifications/read-all")
+def mark_all_notifications_read(
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("viewer", "analyst", "admin")),
+):
+    unread = db.query(Notification).filter(Notification.is_read.is_(False)).all()
+    for n in unread:
+        n.is_read = True
+    db.commit()
+    record_audit_log(db, request, action="mark_all_notifications_read", resource="/alerts/notifications/read-all", user=current_user, details=f"count={len(unread)}")
+    return {"marked_read": len(unread)}

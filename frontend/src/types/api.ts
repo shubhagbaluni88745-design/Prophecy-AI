@@ -79,3 +79,67 @@ export interface GeoHierarchy {
   cities: CityItem[];
   localities: LocalityItem[];
 }
+
+export interface UserPreferences {
+  default_city_id: number | null;
+  default_locality_id: number | null;
+  preferred_property_category: "apartment" | "builder_floor" | "independent_house" | "villa" | "plot";
+  preferred_property_segment: "residential" | "commercial";
+  preferred_theme: "navy" | "slate";
+  compact_density: boolean;
+  notify_price_alerts: boolean;
+  notify_drift_alerts: boolean;
+  dashboard_widgets: Record<string, boolean>;
+  updated_at?: string | null;
+}
+
+export interface WatchlistItem {
+  id: number;
+  city_id: number;
+  city_name: string;
+  locality_id: number;
+  locality_name: string;
+  notes: string;
+  data_availability_status: string;
+  median_price_sqft_inr: number | null;
+  yoy_change_pct: number | null;
+  latest_period: string | null;
+  is_synthetic: boolean;
+  data_origin: string;
+  created_at: string;
+}
+
+export interface SavedSearchItem {
+  id: number;
+  name: string;
+  target_module: NavModule;
+  city_id: number | null;
+  city_name: string | null;
+  locality_id: number | null;
+  locality_name: string | null;
+  property_category: string;
+  property_segment: string;
+  filters: Record<string, unknown>;
+  updated_at: string;
+}
+
+export interface SavedReportSummary {
+  id: number;
+  report_id: string;
+  report_type: string;
+  title: string;
+  city_id: number | null;
+  locality_id: number | null;
+  executive_summary: string;
+  is_hypothetical: boolean;
+  created_at: string;
+}
+
+export interface NavigateScope {
+  cityId?: number | null;
+  localityId?: number | null;
+  propertyCategory?: string;
+  propertySegment?: string;
+  scenarioId?: number | null;
+  reportRecordId?: number | null;
+}

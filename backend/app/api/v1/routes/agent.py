@@ -12,12 +12,34 @@ from ai_agent.tools import get_openai_tool_declarations
 from backend.app.api.deps import get_current_user, get_optional_user, record_audit_log
 from backend.app.core.config import get_settings
 from backend.app.core.rate_limit import limiter
-from backend.app.db.models import AgentConversation, User
+from backend.app.db.models import AgentConversation, GeneratedReportRecord, User
 from backend.app.db.session import get_db
 from backend.app.schemas.api import AgentQueryRequest, ResearchReportRequest
 
 router = APIRouter(prefix="/agent", tags=["AI Research Assistant"])
 settings = get_settings()
+
+
+def _persist_generated_report(
+    db: Session,
+    user: User,
+    payload: ResearchReportRequest,
+    report: dict,
+) -> int:
+    rec = GeneratedReportRecord(
+        user_id=user.id,
+        report_id=str(report.get("report_id", "")),
+        report_type=payload.report_type,
+        title=str(report.get("title", f"{payload.report_type} Report"))[:240],
+        city_id=payload.city_id,
+        locality_id=payload.locality_id,
+        request_params_json=payload.model_dump(),
+        payload_json=report,
+    )
+    db.add(rec)
+    db.commit()
+    db.refresh(rec)
+    return rec.id
 
 
 @router.post("/query", response_model=AgentStructuredResponse)
@@ -119,13 +141,15 @@ def generate_research_report(
 ):
     try:
         report = build_research_report(db, payload.model_dump(), generated_by_email=current_user.email)
+        saved_id = _persist_generated_report(db, current_user, payload, report)
+        report["saved_record_id"] = saved_id
         record_audit_log(
             db,
             request,
             action="generate_research_report",
             resource=f"/agent/reports/generate:{payload.report_type}",
             user=current_user,
-            details=f"report_id={report['report_id']}",
+            details=f"report_id={report['report_id']}, record_id={saved_id}",
         )
         return report
     except ValueError as exc:
@@ -142,6 +166,7 @@ def export_research_report_pdf(
 ):
     try:
         report = build_research_report(db, payload.model_dump(), generated_by_email=current_user.email)
+        _persist_generated_report(db, current_user, payload, report)
         pdf_bytes = render_research_report_pdf(report)
         record_audit_log(
             db,

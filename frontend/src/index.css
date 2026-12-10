@@ -6,6 +6,29 @@
   body {
     @apply bg-navy-950 text-slate-100 font-sans;
   }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #2dd4bf;
+    outline-offset: 2px;
+  }
+}
+
+/* Phase 8 Theme & Density Modes */
+[data-theme="slate"] {
+  background-color: #0f172a;
+}
+[data-theme="slate"] .bg-navy-900 {
+  background-color: #162033;
+}
+[data-density="compact"] main {
+  padding: 0.75rem !important;
+}
+[data-density="compact"] .space-y-6 > :not([hidden]) ~ :not([hidden]) {
+  margin-top: 1rem;
 }
 
 .tabular-nums {

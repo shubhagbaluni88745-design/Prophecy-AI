@@ -1,14 +1,16 @@
 import React, { useEffect, useState } from "react";
-import { Bell, Plus, Check } from "lucide-react";
+import { Bell, Plus, Check, CheckCheck, Compass } from "lucide-react";
 import { apiFetch } from "../api/client";
 import { Badge } from "../components/Badge";
-import { AuthUser, GeoHierarchy } from "../types/api";
+import { AuthUser, GeoHierarchy, NavigateScope, NavModule } from "../types/api";
 
 interface AlertsResponse {
   alerts: Array<{
     id: number;
     name: string;
+    city_id?: number | null;
     city_name: string | null;
+    locality_id?: number | null;
     locality_name: string | null;
     alert_type: string;
     condition_metric: string;
@@ -23,11 +25,19 @@ interface AlertsResponse {
     message: string;
     severity: string;
     is_read: boolean;
+    city_id?: number | null;
+    locality_id?: number | null;
+    target_module?: NavModule;
+    is_demonstration?: boolean;
     created_at: string;
   }>;
 }
 
-export const AlertsModule: React.FC<{ geo: GeoHierarchy | null; user: AuthUser | null }> = ({ geo, user }) => {
+export const AlertsModule: React.FC<{
+  geo: GeoHierarchy | null;
+  user: AuthUser | null;
+  onNavigate?: (target: NavModule, scope?: NavigateScope) => void;
+}> = ({ geo, user, onNavigate }) => {
   const [data, setData] = useState<AlertsResponse | null>(null);
   const [name, setName] = useState("");
   const [localityId, setLocalityId] = useState("");
@@ -35,6 +45,7 @@ export const AlertsModule: React.FC<{ geo: GeoHierarchy | null; user: AuthUser |
   const [operator, setOperator] = useState(">");
   const [threshold, setThreshold] = useState(5);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [unreadOnly, setUnreadOnly] = useState(false);
 
   const load = () => {
     apiFetch<AlertsResponse>("/alerts").then(setData).catch(() => {});
@@ -73,6 +84,17 @@ export const AlertsModule: React.FC<{ geo: GeoHierarchy | null; user: AuthUser |
       setFeedback(`Sign in required to update notification: ${(err as Error).message}`);
     }
   };
+
+  const markAllRead = async () => {
+    try {
+      await apiFetch("/alerts/notifications/read-all", { method: "PATCH" });
+      load();
+    } catch (err) {
+      setFeedback(`Sign in required to update notifications: ${(err as Error).message}`);
+    }
+  };
+
+  const visibleNotifications = (data?.notifications || []).filter((n) => (unreadOnly ? !n.is_read : true));
 
   return (
     <div className="space-y-6">
@@ -138,28 +160,86 @@ export const AlertsModule: React.FC<{ geo: GeoHierarchy | null; user: AuthUser |
 
         <div className="lg:col-span-8 space-y-4">
           <div className="bg-navy-900 border border-slate-800 rounded-lg p-4">
-            <h2 className="text-sm font-semibold text-slate-100 mb-3 flex items-center gap-2">
-              <Bell className="w-4 h-4 text-amber-400" /> Triggered Notifications
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h2 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
+                <Bell className="w-4 h-4 text-amber-400" /> Triggered Notifications ({visibleNotifications.length})
+              </h2>
+              <div className="flex items-center gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setUnreadOnly((v) => !v)}
+                  className={`px-2.5 py-1 rounded border ${
+                    unreadOnly
+                      ? "bg-amber-500/15 border-amber-500/40 text-amber-200"
+                      : "bg-navy-950 border-slate-700 text-slate-300"
+                  }`}
+                >
+                  {unreadOnly ? "Showing Unread" : "Unread Only"}
+                </button>
+                {user && (data?.notifications || []).some((n) => !n.is_read) && (
+                  <button
+                    type="button"
+                    onClick={markAllRead}
+                    className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 inline-flex items-center gap-1"
+                  >
+                    <CheckCheck className="w-3.5 h-3.5" /> Mark All Read
+                  </button>
+                )}
+              </div>
+            </div>
             <div className="space-y-2">
-              {data?.notifications.length === 0 ? (
-                <div className="text-xs text-slate-400">No notifications triggered.</div>
+              {visibleNotifications.length === 0 ? (
+                <div className="text-xs text-slate-400">
+                  {unreadOnly ? "No unread notifications." : "No notifications triggered."}
+                </div>
               ) : (
-                data?.notifications.map((n) => (
-                  <div key={n.id} className="p-3 rounded bg-navy-950/70 border border-slate-800 flex items-start justify-between gap-3 text-xs">
-                    <div>
-                      <div className="font-semibold text-slate-100 flex items-center gap-2">
-                        {n.title}
+                visibleNotifications.map((n) => (
+                  <div key={n.id} className="p-3 rounded bg-navy-950/70 border border-slate-800 flex flex-wrap items-start justify-between gap-3 text-xs">
+                    <div className="space-y-1 flex-1 min-w-[200px]">
+                      <div className="font-semibold text-slate-100 flex flex-wrap items-center gap-2">
+                        <span>{n.title}</span>
                         {!n.is_read && <Badge label="UNREAD" tone="amber" />}
+                        {n.is_demonstration && <Badge label="DEMO EVENT" tone="sky" />}
                       </div>
-                      <p className="text-slate-300 mt-1">{n.message}</p>
-                      <div className="text-[11px] text-slate-500 mt-1">{new Date(n.created_at).toLocaleString()}</div>
+                      <p className="text-slate-300">{n.message}</p>
+                      <div className="text-[11px] text-slate-500">{new Date(n.created_at).toLocaleString()}</div>
                     </div>
-                    {!n.is_read && user && (
-                      <button onClick={() => markRead(n.id)} className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 inline-flex items-center gap-1">
-                        <Check className="w-3 h-3" /> Read
-                      </button>
-                    )}
+                    <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                      {onNavigate && (
+                        <>
+                          {n.locality_id && (
+                            <button
+                              type="button"
+                              onClick={() => onNavigate("explorer", { cityId: n.city_id ?? null, localityId: n.locality_id })}
+                              className="px-2 py-1 rounded bg-teal-600/20 border border-teal-500/40 hover:bg-teal-600/30 text-teal-200 inline-flex items-center gap-1"
+                            >
+                              <Compass className="w-3 h-3" /> Locality
+                            </button>
+                          )}
+                          {(n.locality_id || n.city_id) && (
+                            <button
+                              type="button"
+                              onClick={() => onNavigate("forecasting", { cityId: n.city_id ?? null, localityId: n.locality_id ?? null })}
+                              className="px-2 py-1 rounded bg-navy-900 border border-slate-700 hover:border-slate-500 text-slate-200"
+                            >
+                              Forecast
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onNavigate(n.target_module || "surveillance", { cityId: n.city_id ?? null, localityId: n.locality_id ?? null })}
+                            className="px-2 py-1 rounded bg-navy-900 border border-slate-700 hover:border-slate-500 text-slate-300"
+                          >
+                            Investigate
+                          </button>
+                        </>
+                      )}
+                      {!n.is_read && user && (
+                        <button onClick={() => markRead(n.id)} className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 inline-flex items-center gap-1">
+                          <Check className="w-3 h-3" /> Read
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))
               )}

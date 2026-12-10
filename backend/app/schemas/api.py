@@ -240,3 +240,72 @@ class ScenarioUpdateRequest(BaseModel):
     name: Optional[str] = Field(default=None, min_length=2, max_length=120)
     notes: Optional[str] = Field(default=None, max_length=500)
     assumptions: Optional[ScenarioAssumptions] = None
+
+
+class UserPreferenceUpdateRequest(BaseModel):
+    default_city_id: Optional[int] = Field(default=None, ge=1)
+    default_locality_id: Optional[int] = Field(default=None, ge=1)
+    preferred_property_category: str = Field(
+        default="apartment",
+        pattern="^(apartment|builder_floor|independent_house|villa|plot)$",
+    )
+    preferred_property_segment: str = Field(
+        default="residential",
+        pattern="^(residential|commercial)$",
+    )
+    preferred_theme: str = Field(default="navy", pattern="^(navy|slate)$")
+    compact_density: bool = False
+    notify_price_alerts: bool = True
+    notify_drift_alerts: bool = True
+    dashboard_widgets: Dict[str, bool] = Field(
+        default_factory=lambda: {
+            "watchlist": True,
+            "alerts": True,
+            "reports": True,
+            "scenarios": True,
+            "model_health": True,
+        }
+    )
+
+
+class WatchlistAddRequest(BaseModel):
+    locality_id: int = Field(..., ge=1)
+    notes: str = Field(default="", max_length=240)
+
+
+class SavedSearchCreateRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=120)
+    target_module: str = Field(
+        default="explorer",
+        pattern="^(explorer|market|forecasting|valuation|simulation|investment)$",
+    )
+    city_id: Optional[int] = Field(default=None, ge=1)
+    locality_id: Optional[int] = Field(default=None, ge=1)
+    property_category: str = Field(
+        default="apartment",
+        pattern="^(apartment|builder_floor|independent_house|villa|plot)$",
+    )
+    property_segment: str = Field(
+        default="residential",
+        pattern="^(residential|commercial)$",
+    )
+    filters: Dict[str, Any] = Field(default_factory=dict)
+
+
+class SavedSearchUpdateRequest(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=2, max_length=120)
+    target_module: Optional[str] = Field(
+        default=None,
+        pattern="^(explorer|market|forecasting|valuation|simulation|investment)$",
+    )
+    city_id: Optional[int] = Field(default=None, ge=1)
+    locality_id: Optional[int] = Field(default=None, ge=1)
+    property_category: Optional[str] = Field(
+        default=None,
+        pattern="^(apartment|builder_floor|independent_house|villa|plot)$",
+    )
+    property_segment: Optional[str] = Field(
+        default=None,
+        pattern="^(residential|commercial)$",
+    )
+    filters: Optional[Dict[str, Any]] = None

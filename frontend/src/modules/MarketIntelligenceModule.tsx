@@ -54,10 +54,14 @@ interface CompareResponse {
   }>;
 }
 
-export const MarketIntelligenceModule: React.FC<{ geo: GeoHierarchy | null }> = ({ geo }) => {
+export const MarketIntelligenceModule: React.FC<{
+  geo: GeoHierarchy | null;
+  initialCityId?: number | null;
+  initialLocalityId?: number | null;
+}> = ({ geo, initialCityId = null, initialLocalityId = null }) => {
   const [stateId, setStateId] = useState<string>("");
-  const [cityId, setCityId] = useState<string>("");
-  const [localityId, setLocalityId] = useState<string>("");
+  const [cityId, setCityId] = useState<string>(initialCityId ? String(initialCityId) : "");
+  const [localityId, setLocalityId] = useState<string>(initialLocalityId ? String(initialLocalityId) : "");
   const [compareLocId, setCompareLocId] = useState<string>("");
   const [category, setCategory] = useState<string>("apartment");
   const [trends, setTrends] = useState<TrendsResponse | null>(null);

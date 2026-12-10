@@ -27,7 +27,7 @@ import {
 } from "lucide-react";
 import { apiFetch } from "../api/client";
 import { Badge } from "../components/Badge";
-import { AuthUser, GeoHierarchy } from "../types/api";
+import { AuthUser, GeoHierarchy, SavedReportSummary } from "../types/api";
 
 export interface AgentResponse {
   intent: string;
@@ -148,7 +148,8 @@ function synthesisLabel(mode?: string): { label: string; tone: "teal" | "emerald
 export const AIAssistantModule: React.FC<{
   user?: AuthUser | null;
   geo?: GeoHierarchy | null;
-}> = ({ user = null, geo = null }) => {
+  initialReportRecordId?: number | null;
+}> = ({ user = null, geo = null, initialReportRecordId = null }) => {
   const [internalGeo, setInternalGeo] = useState<GeoHierarchy | null>(geo);
   const activeGeo = geo || internalGeo;
 
@@ -173,9 +174,44 @@ export const AIAssistantModule: React.FC<{
   const [repPrice, setRepPrice] = useState<string>("12000000");
   const [repRent, setRepRent] = useState<string>("38000");
   const [reportData, setReportData] = useState<ResearchReportResponse | null>(null);
+  const [savedReports, setSavedReports] = useState<SavedReportSummary[]>([]);
   const [reportLoading, setReportLoading] = useState(false);
   const [pdfLoading, setPdfLoading] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
+
+  const loadSavedReports = () => {
+    if (!user) {
+      setSavedReports([]);
+      return;
+    }
+    apiFetch<{ items: SavedReportSummary[] }>("/workspace/reports")
+      .then((res) => setSavedReports(res.items || []))
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    if (showReportPanel && user) loadSavedReports();
+  }, [showReportPanel, user?.id]);
+
+  const openSavedReportRecord = async (recordId: number) => {
+    setShowReportPanel(true);
+    setReportLoading(true);
+    setReportError(null);
+    try {
+      const res = await apiFetch<{ report: ResearchReportResponse }>(`/workspace/reports/${recordId}`);
+      setReportData(res.report);
+    } catch (e) {
+      setReportError((e as Error).message || "Failed to load saved report.");
+    } finally {
+      setReportLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (initialReportRecordId && user) {
+      void openSavedReportRecord(initialReportRecordId);
+    }
+  }, [initialReportRecordId, user?.id]);
 
   useEffect(() => {
     if (showReportPanel && !activeGeo) {
@@ -282,11 +318,45 @@ export const AIAssistantModule: React.FC<{
         body: JSON.stringify(buildReportPayload()),
       });
       setReportData(res);
+      loadSavedReports();
     } catch (e) {
       setReportError((e as Error).message || "Sign in (top bar) to generate audited research reports.");
     } finally {
       setReportLoading(false);
     }
+  };
+
+  const downloadSavedReportPdf = async (recordId: number, filenameHint: string) => {
+    setPdfLoading(true);
+    setReportError(null);
+    try {
+      const token = localStorage.getItem("prophecy_token");
+      const headers: Record<string, string> = {};
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+      const resp = await fetch(`/api/v1/workspace/reports/${recordId}/export-pdf`, {
+        method: "POST",
+        headers,
+      });
+      if (!resp.ok) throw new Error(`PDF download failed (HTTP ${resp.status})`);
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${filenameHint}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setReportError((e as Error).message);
+    } finally {
+      setPdfLoading(false);
+    }
+  };
+
+  const deleteSavedReportRecord = async (recordId: number) => {
+    await apiFetch(`/workspace/reports/${recordId}`, { method: "DELETE" }).catch(() => {});
+    loadSavedReports();
   };
 
   const handleDownloadPdf = async () => {
@@ -558,6 +628,48 @@ export const AIAssistantModule: React.FC<{
           {reportError && (
             <div role="alert" className="p-2.5 rounded bg-rose-950/50 border border-rose-500/40 text-rose-200">
               {reportError}
+            </div>
+          )}
+
+          {user && savedReports.length > 0 && (
+            <div className="p-3 rounded bg-navy-950/80 border border-slate-800 space-y-2">
+              <div className="text-[11px] font-semibold text-slate-300">
+                Saved Report History Library ({savedReports.length})
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2 max-h-40 overflow-y-auto">
+                {savedReports.map((sr) => (
+                  <div key={sr.id} className="p-2 rounded bg-navy-900 border border-slate-800 flex items-center justify-between gap-2 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => openSavedReportRecord(sr.id)}
+                      className="text-left min-w-0 flex-1 hover:text-teal-300"
+                    >
+                      <div className="font-medium text-slate-200 truncate">{sr.title}</div>
+                      <div className="text-[10px] text-slate-400">
+                        {sr.report_type} • {new Date(sr.created_at).toLocaleDateString()}
+                      </div>
+                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        aria-label={`Download PDF ${sr.title}`}
+                        onClick={() => downloadSavedReportPdf(sr.id, `prophecy_${sr.report_type}_${sr.report_id}`)}
+                        className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300"
+                      >
+                        PDF
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Delete report ${sr.title}`}
+                        onClick={() => deleteSavedReportRecord(sr.id)}
+                        className="px-1.5 py-0.5 rounded bg-slate-800 hover:text-rose-400 text-slate-400"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 

@@ -22,6 +22,7 @@ from backend.app.api.v1.routes import (
     simulation,
     surveillance,
     system,
+    workspace,
 )
 from backend.app.core.config import get_settings
 from backend.app.core.logging import logger
@@ -107,6 +108,7 @@ app.include_router(market.router, prefix=api_prefix)
 app.include_router(property_route.router, prefix=api_prefix)
 app.include_router(investment.router, prefix=api_prefix)
 app.include_router(simulation.router, prefix=api_prefix)
+app.include_router(workspace.router, prefix=api_prefix)
 app.include_router(localities.router, prefix=api_prefix)
 app.include_router(surveillance.router, prefix=api_prefix)
 app.include_router(news_infra.router, prefix=api_prefix)
