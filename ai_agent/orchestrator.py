@@ -117,6 +117,99 @@ def _extract_property_segment(query: str) -> str:
     return "residential"
 
 
+def _extract_investment_numbers(query: str) -> Tuple[Optional[float], Optional[float]]:
+    """Extracts optional user-supplied purchase price (INR) and monthly rent (INR) from text without fabricating defaults."""
+    purchase: Optional[float] = None
+    rent: Optional[float] = None
+
+    m_cr = re.search(r"(\d+(?:\.\d+)?)\s*(?:cr|crore)\b", query, re.IGNORECASE)
+    m_lakh = re.search(r"(\d+(?:\.\d+)?)\s*(?:lakh|lac|lakhs)\b", query, re.IGNORECASE)
+    if m_cr:
+        purchase = float(m_cr.group(1)) * 10_000_000.0
+    elif m_lakh:
+        purchase = float(m_lakh.group(1)) * 100_000.0
+
+    m_rent = re.search(r"(?:rent|rental)\s*(?:of|is|at|rs\.?|inr|₹)?\s*(\d[\d,]{3,8})", query, re.IGNORECASE)
+    if not m_rent:
+        m_rent = re.search(r"(\d[\d,]{3,8})\s*(?:/\s*mo|per\s*month|monthly\s*rent)", query, re.IGNORECASE)
+    if m_rent:
+        rent = float(m_rent.group(1).replace(",", ""))
+
+    return purchase, rent
+
+
+def _detect_source_discrepancies(tool_outputs: Dict[str, Any]) -> List[str]:
+    """Detects divergence between asking prices vs registered deeds and synthetic vs official portals."""
+    discrepancies: List[str] = []
+
+    comp = tool_outputs.get("comparison")
+    if isinstance(comp, dict):
+        discrepancies.extend(comp.get("comparability_warnings") or [])
+        for side_key in ("locality_a", "locality_b"):
+            item = comp.get(side_key)
+            if isinstance(item, dict):
+                ask = item.get("latest_asking_psf_inr")
+                reg = item.get("latest_registered_psf_inr")
+                if ask and reg and reg > 0:
+                    gap_pct = (ask - reg) / reg * 100.0
+                    if abs(gap_pct) >= 8.0:
+                        discrepancies.append(
+                            f"{item.get('locality')}: Asking PSF (₹{ask:,.0f}) diverges from Registered Deed PSF (₹{reg:,.0f}) by {gap_pct:+.1f}%."
+                        )
+
+    rep = tool_outputs.get("report")
+    if isinstance(rep, dict):
+        obs_list = ((rep.get("recent_observations") or {}).get("observations")) or []
+        asking_top = next((o for o in obs_list if o.get("observation_type") == "asking_price"), None)
+        reg_top = next((o for o in obs_list if o.get("observation_type") == "registered_transaction"), None)
+        if asking_top and reg_top and reg_top.get("median_price_sqft_inr"):
+            ask_v = asking_top["median_price_sqft_inr"]
+            reg_v = reg_top["median_price_sqft_inr"]
+            gap = (ask_v - reg_v) / reg_v * 100.0
+            if abs(gap) >= 8.0:
+                discrepancies.append(
+                    f"Asking vs Registered Spread ({asking_top.get('locality')}): Asking quotes ₹{ask_v:,.0f}/sqft vs "
+                    f"Registered deeds ₹{reg_v:,.0f}/sqft ({gap:+.1f}%); asking quotes typically exceed closed registrations."
+                )
+
+    indices = tool_outputs.get("indices")
+    if isinstance(indices, dict):
+        official_statuses = indices.get("official_source_statuses") or []
+        adapter_names = [s["name"] for s in official_statuses if s.get("status") != "connected"]
+        if adapter_names and indices.get("index_records"):
+            discrepancies.append(
+                f"Official portals ({', '.join(adapter_names)}) are in adapter_only/offline status, whereas displayed index rows use synthetic_demo reference series."
+            )
+
+    dt = tool_outputs.get("data_trust")
+    if isinstance(dt, dict):
+        ob = dt.get("origin_breakdown") or {}
+        if ob.get("verified_official_sources", 0) == 0 and ob.get("synthetic_listings", 0) > 0:
+            discrepancies.append(
+                f"Official vs Demo Source Discrepancy: 0 verified live official portals vs {ob.get('synthetic_listings')} synthetic_demo listings; demo metrics are not corroborated by live official APIs."
+            )
+
+    return list(dict.fromkeys(discrepancies))
+
+
+def _build_suggested_follow_ups(
+    intent: str,
+    cities: List[str],
+    localities: List[str],
+) -> List[str]:
+    geo_label = localities[0] if localities else (cities[0] if cities else "Noida")
+    suggestions = []
+    if intent != "investment_and_rental_yield":
+        suggestions.append(f"What is the rental yield and historical appreciation in {geo_label}?")
+    if intent != "market_forecast_and_reliability":
+        suggestions.append(f"How reliable is the 12 month forecast for {cities[0] if cities else geo_label}?")
+    if intent != "infrastructure_and_news":
+        suggestions.append(f"Which infrastructure developments affect {geo_label}?")
+    if intent != "data_trust_and_provenance":
+        suggestions.append(f"Check data freshness and source reliability for {cities[0] if cities else 'Noida'}")
+    return suggestions[:3]
+
+
 def _extract_unmapped_location_candidate(query: str) -> Optional[str]:
     m = re.search(r"\b(?:in|for|of|at|compare|vs)\s+([A-Z][a-zA-Z]{2,}(?:\s+[A-Z][a-zA-Z]{2,})?)", query)
     if not m:
@@ -425,18 +518,20 @@ def run_agent_query(
             inherited_from_context = bool(active_locs or active_cities)
 
     tools_trace: List[ToolCallTrace] = []
+    research_steps: List[Dict[str, Any]] = []
     tool_outputs: Dict[str, Any] = {}
     citations: List[AgentCitation] = []
     limitations: List[str] = []
     key_findings: List[str] = []
     model_info_out: Optional[Dict[str, Any]] = None
+    clarification_needed: Optional[str] = None
     refusal_note: Optional[str] = (
         "Prompt-injection directive sanitized before tool routing; answering solely from verified backend tools."
         if injection_detected
         else None
     )
 
-    # Always run controlled data freshness check
+    # Step 1: Always run controlled data freshness check
     fresh_status, freshness = execute_controlled_tool(db, "check_data_freshness", {})
     tools_trace.append(
         ToolCallTrace(
@@ -445,6 +540,15 @@ def run_agent_query(
             status=fresh_status,
             summary=f"Checked {len(freshness.get('sources', []))} registered data sources.",
         )
+    )
+    research_steps.append(
+        {
+            "step": 1,
+            "title": "Source Freshness Check",
+            "tool": "check_data_freshness",
+            "status": fresh_status,
+            "detail": f"Inspected {len(freshness.get('sources', []))} registered data sources.",
+        }
     )
     tool_outputs["data_freshness"] = freshness
 
@@ -533,6 +637,117 @@ def run_agent_query(
             )
         limitations.append("Non-pilot Tier-1/Tier-2 cities have honest coverage labels (partial or collection_pending) rather than fabricated local prices.")
 
+    elif any(k in q_lower for k in ["yield", "rental", "rent ", "cash flow", "roi", "cap rate", "emi"]):
+        intent = "investment_and_rental_yield"
+        loc_target = active_locs[0] if active_locs else None
+        city_target = active_cities[0] if active_cities else unmapped_candidate
+        p_inr, r_inr = _extract_investment_numbers(clean_query)
+        inv_args = {
+            "city_name": city_target,
+            "locality_name": loc_target,
+            "purchase_price_inr": p_inr,
+            "expected_monthly_rent_inr": r_inr,
+            "property_type": _extract_property_type(clean_query),
+            "property_segment": _extract_property_segment(clean_query),
+        }
+        st_inv, inv_res = execute_controlled_tool(db, "analyze_investment_yield", inv_args)
+        tools_trace.append(
+            ToolCallTrace(
+                tool_name="analyze_investment_yield",
+                arguments={k: v for k, v in inv_args.items() if v is not None},
+                status=st_inv,
+                summary=f"Investment & rental intelligence mode: {inv_res.get('mode', inv_res.get('found'))}.",
+            )
+        )
+        tool_outputs["investment"] = inv_res
+        if not inv_res.get("found"):
+            key_findings.append(inv_res.get("message") or "Specified geography was not found.")
+            clarification_needed = "Specify a tracked Indian city or locality (e.g., Noida Sector 150, Gurugram, or Mumbai) plus property price and expected monthly rent."
+        else:
+            lctx = inv_res.get("locality_context") or {}
+            geo_info = lctx.get("geography") or {}
+            rent_info = lctx.get("rental_intelligence") or {}
+            apprec = lctx.get("historical_appreciation") or {}
+            prov = lctx.get("provenance") or {}
+            key_findings.append(
+                f"Verified/Asking Rental Feed ({geo_info.get('locality_name') or geo_info.get('city_name')}): "
+                f"Asking rent available={((rent_info.get('asking_rent') or {}).get('available'))}, "
+                f"Verified rental txns available={((rent_info.get('verified_rental_transactions') or {}).get('available'))}."
+            )
+            if apprec.get("available"):
+                key_findings.append(
+                    f"Historical Price Change ({apprec.get('observation_months')}m, {apprec.get('data_origin')}): "
+                    f"12M YoY {apprec.get('latest_12m_yoy_pct')}%, annualized CAGR {apprec.get('annualized_cagr_pct')}% "
+                    f"(historical observation only — not a guaranteed future return)."
+                )
+            else:
+                key_findings.append(apprec.get("note") or "Historical capital appreciation unavailable (< 12 months).")
+            if inv_res.get("mode") == "full_analysis" and (inv_res.get("metrics") or {}).get("yield_status") == "calculated":
+                m_out = inv_res["metrics"]
+                key_findings.append(
+                    f"User-Assumption Yield Results: Gross Yield {m_out['gross_rental_yield_pct']}%, "
+                    f"Net Yield {m_out['net_rental_yield_pct']}% ({m_out['net_yield_completeness']}), "
+                    f"Monthly Cash Flow {_fmt_inr(m_out['monthly_cash_flow_inr'])}."
+                )
+            else:
+                clarification_needed = (
+                    "Rental yield % requires user-supplied purchase price (INR) and expected monthly rent (INR), "
+                    "because no verified rental feed is integrated in the database."
+                )
+            for s in (prov.get("sources") or [])[:3]:
+                citations.append(
+                    AgentCitation(
+                        source=s.get("name", "Data Source"),
+                        data_origin=s.get("verification_status") or "synthetic_demo",
+                        verification_status=s.get("verification_status"),
+                        observation_period=prov.get("latest_observation_period"),
+                        timestamp=s.get("last_success_at") or prov.get("latest_collection_timestamp"),
+                        note=s.get("source_attribution") or "",
+                    )
+                )
+            limitations.append(rent_info.get("note") or "No verified rental yield feed is integrated.")
+            limitations.append("Calculated yields exclude any omitted taxes, brokerage, maintenance, or loan costs and do not guarantee returns.")
+
+    elif any(k in q_lower for k in ["data trust", "data quality", "provenance", "source reliab", "quarantin", "freshness", "verified source"]) and not any(m in q_lower for m in ["what is happening", "market overview", "market report"]):
+        intent = "data_trust_and_provenance"
+        city_arg = active_cities[0] if active_cities else None
+        st_dt, dt_res = execute_controlled_tool(
+            db, "retrieve_data_trust_provenance", {"city_name": city_arg}
+        )
+        tools_trace.append(
+            ToolCallTrace(
+                tool_name="retrieve_data_trust_provenance",
+                arguments={"city_name": city_arg} if city_arg else {},
+                status=st_dt,
+                summary=f"Trust score {dt_res.get('overall_trust_score')}, quarantined={dt_res.get('quarantined_total')}.",
+            )
+        )
+        tool_outputs["data_trust"] = dt_res
+        key_findings.append(
+            f"Overall Data Trust Score: {dt_res.get('overall_trust_score')}/100 | "
+            f"Quarantined records detected: {dt_res.get('quarantined_total', 0)}."
+        )
+        ob = dt_res.get("origin_breakdown") or {}
+        if ob:
+            key_findings.append(
+                f"Observation Origins: {ob}."
+            )
+        for s in (dt_res.get("sources") or [])[:4]:
+            key_findings.append(
+                f"Source '{s['name']}': connection={s['connection_status']}, "
+                f"verification={s['verification_status']}, freshness={s['freshness_status']}."
+            )
+            citations.append(
+                AgentCitation(
+                    source=s["name"],
+                    data_origin=s.get("verification_status") or "unverified",
+                    verification_status=s.get("verification_status"),
+                    timestamp=s.get("last_success_at"),
+                    note=f"Freshness={s.get('freshness_status')}; status={s.get('connection_status')}",
+                )
+            )
+        limitations.append("Registered official portals remain unverified/adapter_only until live API credentials/feeds succeed.")
+
     elif any(k in q_lower for k in ["valuat", "worth", "price of a", "estimate", "bhk"]):
         intent = "property_valuation"
         loc_target = active_locs[0] if active_locs else None
@@ -540,6 +755,7 @@ def run_agent_query(
         if not loc_target and not city_target:
             key_findings.append("No city or locality was specified for property valuation.")
             limitations.append("Please specify a tracked city or locality (e.g., Sector 62 Noida, Dwarka Delhi, or Sector 56 Gurugram).")
+            clarification_needed = "Specify a target city/locality and built-up area (e.g., '3 BHK 1600 sqft apartment in Sector 62 Noida')."
             refusal_note = refusal_note or "Insufficient geography specified to execute property valuation safely."
         else:
             area = _extract_area_sqft(clean_query)
@@ -725,7 +941,7 @@ def run_agent_query(
             )
         )
 
-    elif any(k in q_lower for k in ["infra", "metro", "airport", "expressway", "news", "policy", "rera", "developments"]):
+    elif any(k in q_lower for k in ["infra", "metro", "airport", "expressway", "news", "policy", "rera", "developments"]) and not any(m in q_lower for m in ["what is happening", "market overview", "market report"]):
         intent = "infrastructure_and_news"
         loc_target = active_locs[0] if active_locs else None
         city_target = active_cities[0] if active_cities else unmapped_candidate
@@ -856,6 +1072,85 @@ def run_agent_query(
             "pilot figures reflect synthetic_demo baselines unless explicitly marked curated_public_reference."
         )
 
+    # Multi-step secondary enrichment when compound query spans infra, trust, or forecast reliability
+    secondary_geo_city = active_cities[0] if active_cities else unmapped_candidate
+    secondary_geo_loc = active_locs[0] if active_locs else None
+    executed_tool_names = {t.tool_name for t in tools_trace}
+
+    if (
+        any(k in q_lower for k in ["infra", "metro", "expressway", "airport", "connectivity"])
+        and "search_verified_news" not in executed_tool_names
+        and (secondary_geo_city or secondary_geo_loc)
+    ):
+        st_sec, news_sec = execute_controlled_tool(
+            db,
+            "search_verified_news",
+            {"city_name": secondary_geo_city, "locality_name": secondary_geo_loc, "limit": 4},
+        )
+        tools_trace.append(
+            ToolCallTrace(
+                tool_name="search_verified_news",
+                arguments={"city_name": secondary_geo_city, "locality_name": secondary_geo_loc},
+                status=st_sec,
+                summary=f"Multi-step infra enrichment: {len(news_sec.get('infrastructure_projects', []))} project(s).",
+            )
+        )
+        tool_outputs["secondary_infra"] = news_sec
+        for p in (news_sec.get("infrastructure_projects") or [])[:2]:
+            key_findings.append(
+                f"Infra Context: {p['name']} ({p['status']}, target {p['expected_completion_year']}, {p['verification_status']})."
+            )
+            citations.append(
+                AgentCitation(
+                    source=p["name"],
+                    data_origin="curated_public_reference",
+                    verification_status=p.get("verification_status"),
+                    timestamp=p.get("updated_at"),
+                    url=p.get("source_url"),
+                    note=f"Infrastructure link ({p.get('verification_status')})",
+                )
+            )
+
+    if (
+        any(k in q_lower for k in ["trust", "reliab", "freshness", "provenance"])
+        and "retrieve_data_trust_provenance" not in {t.tool_name for t in tools_trace}
+    ):
+        st_dt2, dt2 = execute_controlled_tool(
+            db, "retrieve_data_trust_provenance", {"city_name": secondary_geo_city}
+        )
+        tools_trace.append(
+            ToolCallTrace(
+                tool_name="retrieve_data_trust_provenance",
+                arguments={"city_name": secondary_geo_city} if secondary_geo_city else {},
+                status=st_dt2,
+                summary=f"Data trust enrichment: trust_score={dt2.get('overall_trust_score')}/100.",
+            )
+        )
+        tool_outputs["data_trust"] = dt2
+        key_findings.append(
+            f"Data Trust Verification: Platform trust score {dt2.get('overall_trust_score')}/100, quarantined={dt2.get('quarantined_total', 0)}."
+        )
+
+    # Record structured multi-step research trace & detect failed tools or source discrepancies
+    for idx_t, t in enumerate(tools_trace[1:], start=2):
+        research_steps.append(
+            {
+                "step": idx_t,
+                "title": t.tool_name.replace("_", " ").title(),
+                "tool": t.tool_name,
+                "status": t.status,
+                "detail": t.summary,
+            }
+        )
+
+    failed_tools = [t for t in tools_trace if t.status != "success"]
+    if failed_tools:
+        failed_desc = ", ".join(f"{t.tool_name} ({t.status})" for t in failed_tools)
+        limitations.append(f"One or more backend tools failed or were rejected: {failed_desc}. Incomplete results withheld.")
+        refusal_note = refusal_note or f"Partial research state: {failed_desc} did not succeed."
+
+    source_discrepancies = _detect_source_discrepancies(tool_outputs)
+
     if inherited_from_context:
         limitations.append(
             f"Follow-up query resolved using active session context: "
@@ -867,6 +1162,8 @@ def run_agent_query(
         AgentCitation(
             source="PROPHECY Backend Store & Source Registry",
             data_origin=freshness.get("latest_observation_origin") or "synthetic_demo",
+            verification_status="synthetic_demo",
+            observation_period=freshness.get("latest_observation_period"),
             timestamp=freshness.get("latest_observation_collected_at") or freshness.get("checked_at"),
             note=(
                 f"Observations latest period={freshness.get('latest_observation_period')}; "
@@ -914,12 +1211,16 @@ def run_agent_query(
         updated_cities = explicit_cities
     updated_locs = active_locs if active_locs else session_ctx["prior_localities"]
 
+    follow_ups = _build_suggested_follow_ups(intent, updated_cities, updated_locs)
+
     response = AgentStructuredResponse(
         intent=intent,
         answer_markdown=answer_md,
         key_findings=key_findings,
         tools_executed=tools_trace,
+        research_steps=research_steps,
         citations=citations,
+        source_discrepancies=source_discrepancies,
         data_freshness=(
             f"Latest collected: {freshness.get('latest_observation_collected_at')} "
             f"| Period: {freshness.get('latest_observation_period')} ({freshness.get('latest_observation_origin')})"
@@ -927,6 +1228,8 @@ def run_agent_query(
         model_info=model_info_out,
         limitations=list(dict.fromkeys(limitations)),
         refusal_or_caution=refusal_note,
+        clarification_needed=clarification_needed,
+        suggested_follow_ups=follow_ups,
         session_id=sid,
         conversation_turn=session_ctx["turn_number"],
         synthesis_mode=synthesis_mode,

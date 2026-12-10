@@ -1,18 +1,20 @@
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import Response
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
 from ai_agent.orchestrator import run_agent_query
+from ai_agent.reports import build_research_report, render_research_report_pdf
 from ai_agent.schemas import AgentStructuredResponse
 from ai_agent.tools import get_openai_tool_declarations
-from backend.app.api.deps import get_optional_user
+from backend.app.api.deps import get_current_user, get_optional_user, record_audit_log
 from backend.app.core.config import get_settings
 from backend.app.core.rate_limit import limiter
 from backend.app.db.models import AgentConversation, User
 from backend.app.db.session import get_db
-from backend.app.schemas.api import AgentQueryRequest
+from backend.app.schemas.api import AgentQueryRequest, ResearchReportRequest
 
 router = APIRouter(prefix="/agent", tags=["AI Research Assistant"])
 settings = get_settings()
@@ -105,3 +107,55 @@ def get_agent_history(
             for r in rows
         ]
     }
+
+
+@router.post("/reports/generate")
+@limiter.limit(settings.RATE_LIMIT_AGENT)
+def generate_research_report(
+    request: Request,
+    payload: ResearchReportRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        report = build_research_report(db, payload.model_dump(), generated_by_email=current_user.email)
+        record_audit_log(
+            db,
+            request,
+            action="generate_research_report",
+            resource=f"/agent/reports/generate:{payload.report_type}",
+            user=current_user,
+            details=f"report_id={report['report_id']}",
+        )
+        return report
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+@router.post("/reports/export-pdf")
+@limiter.limit(settings.RATE_LIMIT_AGENT)
+def export_research_report_pdf(
+    request: Request,
+    payload: ResearchReportRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        report = build_research_report(db, payload.model_dump(), generated_by_email=current_user.email)
+        pdf_bytes = render_research_report_pdf(report)
+        record_audit_log(
+            db,
+            request,
+            action="export_research_report_pdf",
+            resource=f"/agent/reports/export-pdf:{payload.report_type}",
+            user=current_user,
+            details=f"report_id={report['report_id']}, bytes={len(pdf_bytes)}",
+        )
+        filename = f"prophecy_{payload.report_type}_{report['report_id']}.pdf"
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))

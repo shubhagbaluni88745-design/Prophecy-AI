@@ -5,6 +5,8 @@ from pydantic import BaseModel, Field, field_validator
 class AgentCitation(BaseModel):
     source: str
     data_origin: str
+    verification_status: Optional[str] = None
+    observation_period: Optional[str] = None
     timestamp: Optional[str] = None
     url: Optional[str] = None
     note: str = ""
@@ -22,11 +24,15 @@ class AgentStructuredResponse(BaseModel):
     answer_markdown: str
     key_findings: List[str] = Field(default_factory=list)
     tools_executed: List[ToolCallTrace] = Field(default_factory=list)
+    research_steps: List[Dict[str, Any]] = Field(default_factory=list)
     citations: List[AgentCitation] = Field(default_factory=list)
+    source_discrepancies: List[str] = Field(default_factory=list)
     data_freshness: str
     model_info: Optional[Dict[str, Any]] = None
     limitations: List[str] = Field(default_factory=list)
     refusal_or_caution: Optional[str] = None
+    clarification_needed: Optional[str] = None
+    suggested_follow_ups: List[str] = Field(default_factory=list)
     session_id: str
     conversation_turn: int = 1
     synthesis_mode: str = "deterministic_evidence_synthesis"
@@ -110,3 +116,17 @@ class SurveillanceIntelligenceInput(BaseModel):
     city_name: Optional[str] = Field(default=None, max_length=80)
     locality_name: Optional[str] = Field(default=None, max_length=100)
     radius_km: float = Field(default=12.0, ge=1.0, le=50.0)
+
+
+class InvestmentYieldToolInput(BaseModel):
+    city_name: Optional[str] = Field(default=None, max_length=80)
+    locality_name: Optional[str] = Field(default=None, max_length=100)
+    purchase_price_inr: Optional[float] = Field(default=None, gt=0.0, le=10_000_000_000.0)
+    expected_monthly_rent_inr: Optional[float] = Field(default=None, ge=0.0, le=50_000_000.0)
+    vacancy_rate_pct: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    property_type: str = Field(default="apartment", pattern="^(apartment|builder_floor|independent_house|villa|plot)$")
+    property_segment: str = Field(default="residential", pattern="^(residential|commercial)$")
+
+
+class DataTrustToolInput(BaseModel):
+    city_name: Optional[str] = Field(default=None, max_length=80)

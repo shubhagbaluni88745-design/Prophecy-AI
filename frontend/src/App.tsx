@@ -154,7 +154,7 @@ export function App() {
       case "news":
         return <NewsInfraModule />;
       case "assistant":
-        return <AIAssistantModule />;
+        return <AIAssistantModule user={user} geo={geo} />;
       case "alerts":
         return <AlertsModule geo={geo} user={user} />;
       case "data_reliability":

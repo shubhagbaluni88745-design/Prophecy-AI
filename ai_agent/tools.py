@@ -9,8 +9,10 @@ from ai_agent.schemas import (
     CityLocalitySearchInput,
     CompareGeographiesInput,
     CompareLocalitiesInput,
+    DataTrustToolInput,
     ForecastToolInput,
     InfraNewsSearchInput,
+    InvestmentYieldToolInput,
     LocalityInfoInput,
     MarketObservationsInput,
     MarketReportToolInput,
@@ -32,6 +34,11 @@ from backend.app.db.models import (
     NewsArticle,
     State,
 )
+from backend.app.services.investment import (
+    analyze_property_investment,
+    get_locality_investment_context,
+)
+from data_engine.pipeline.trust_report import compute_data_trust_and_provenance_report
 from ml_engine.forecasting.forecaster import generate_market_forecast, get_city_forecast_coverage
 from ml_engine.surveillance.intelligence import build_surveillance_intelligence
 from ml_engine.valuation.predictor import estimate_property_valuation
@@ -791,6 +798,101 @@ def tool_analyze_market_surveillance(
     return intel
 
 
+def tool_analyze_investment_yield(
+    db: Session,
+    city_name: Optional[str] = None,
+    locality_name: Optional[str] = None,
+    purchase_price_inr: Optional[float] = None,
+    expected_monthly_rent_inr: Optional[float] = None,
+    vacancy_rate_pct: Optional[float] = None,
+    property_type: str = "apartment",
+    property_segment: str = "residential",
+) -> Dict[str, Any]:
+    validated = InvestmentYieldToolInput(
+        city_name=_sanitize_arg_value(city_name),
+        locality_name=_sanitize_arg_value(locality_name),
+        purchase_price_inr=purchase_price_inr,
+        expected_monthly_rent_inr=expected_monthly_rent_inr,
+        vacancy_rate_pct=vacancy_rate_pct,
+        property_type=property_type,
+        property_segment=property_segment,
+    )
+    loc = None
+    city = None
+    if validated.locality_name:
+        loc = db.query(Locality).filter(Locality.name.ilike(f"%{validated.locality_name}%")).first()
+        if loc:
+            city = db.query(City).filter(City.id == loc.city_id).first()
+    if city is None and validated.city_name:
+        city = db.query(City).filter(City.name.ilike(f"%{validated.city_name}%")).first()
+    if city is None:
+        return {
+            "found": False,
+            "message": "Specify a valid Indian city or locality (e.g., Noida Sector 150 or Gurugram) to retrieve investment context.",
+        }
+
+    if validated.purchase_price_inr is not None and validated.purchase_price_inr > 0:
+        res = analyze_property_investment(
+            db,
+            {
+                "city_id": city.id,
+                "locality_id": loc.id if loc else None,
+                "property_segment": validated.property_segment,
+                "property_type": validated.property_type,
+                "purchase_price_source": "user_input",
+                "purchase_price_inr": validated.purchase_price_inr,
+                "expected_monthly_rent_inr": validated.expected_monthly_rent_inr,
+                "vacancy_rate_pct": validated.vacancy_rate_pct,
+            },
+        )
+        return {"found": True, "mode": "full_analysis", **res}
+
+    ctx = get_locality_investment_context(
+        db=db,
+        city_id=city.id,
+        locality_id=loc.id if loc else None,
+        property_category=validated.property_type if validated.property_type in {"apartment", "builder_floor"} else "apartment",
+        property_segment=validated.property_segment,
+    )
+    return {"found": True, "mode": "locality_context_only", "locality_context": ctx}
+
+
+def tool_retrieve_data_trust_provenance(
+    db: Session,
+    city_name: Optional[str] = None,
+) -> Dict[str, Any]:
+    validated = DataTrustToolInput(city_name=_sanitize_arg_value(city_name))
+    report = compute_data_trust_and_provenance_report(db)
+    city_cov = report.get("city_coverage") or []
+    if validated.city_name:
+        city_cov = [c for c in city_cov if validated.city_name.lower() in (c.get("city_name") or "").lower()]
+    scorecard = report.get("quality_scorecard") or {}
+    inv = report.get("inventory") or {}
+    return {
+        "overall_trust_score": scorecard.get("overall_data_trust_score"),
+        "freshness_summary": report.get("freshness_summary"),
+        "origin_breakdown": {
+            "real_listings": inv.get("real_listings", 0),
+            "synthetic_listings": inv.get("synthetic_listings", 0),
+            "verified_official_sources": inv.get("verified_official_sources", 0),
+            "total_registered_sources": inv.get("total_registered_sources", 0),
+        },
+        "quarantined_total": inv.get("quarantined_records_logged", 0),
+        "sources": [
+            {
+                "name": s.get("name"),
+                "slug": s.get("slug"),
+                "connection_status": s.get("connection_status"),
+                "verification_status": s.get("verification_status"),
+                "last_success_at": s.get("last_success_at"),
+                "freshness_status": s.get("freshness_status"),
+            }
+            for s in (report.get("sources") or [])
+        ],
+        "city_coverage_sample": city_cov[:8],
+    }
+
+
 class EmptyInput(BaseModel):
     pass
 
@@ -861,6 +963,16 @@ TOOL_REGISTRY: Dict[str, Tuple[Type[BaseModel], Callable[..., Dict[str, Any]], s
         SurveillanceIntelligenceInput,
         tool_analyze_market_surveillance,
         "Analyze market anomalies, trend momentum classifications, neighbouring price divergences, macro indicators, and non-causal infrastructure proximity.",
+    ),
+    "analyze_investment_yield": (
+        InvestmentYieldToolInput,
+        tool_analyze_investment_yield,
+        "Retrieve locality rental availability, historical appreciation, and compute gross/net rental yields when user purchase price and monthly rent assumptions are given.",
+    ),
+    "retrieve_data_trust_provenance": (
+        DataTrustToolInput,
+        tool_retrieve_data_trust_provenance,
+        "Retrieve Phase 1 Data Trust & Provenance Centre report: source verification status, data-quality scores, quarantine counts, and city coverage.",
     ),
 }
 

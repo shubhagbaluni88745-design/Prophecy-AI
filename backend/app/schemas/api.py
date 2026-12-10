@@ -153,3 +153,29 @@ class InvestmentAnalysisRequest(BaseModel):
         ):
             raise ValueError("built_up_area_sqft (> 100) is required when using platform valuation estimate.")
         return self
+
+
+class ResearchReportRequest(BaseModel):
+    report_type: str = Field(
+        ...,
+        pattern="^(city_market|locality_intelligence|property_valuation|forecast_analysis|locality_comparison|investment_yield|market_surveillance)$",
+    )
+    city_id: Optional[int] = Field(default=None, ge=1)
+    locality_id: Optional[int] = Field(default=None, ge=1)
+    compare_locality_ids: List[int] = Field(default_factory=list, max_length=3)
+    property_category: str = Field(
+        default="apartment",
+        pattern="^(apartment|builder_floor|independent_house|villa|plot)$",
+    )
+    property_segment: str = Field(default="residential", pattern="^(residential|commercial)$")
+    horizon_months: int = Field(default=12)
+    built_up_area_sqft: Optional[float] = Field(default=1500.0, gt=150.0, le=50000.0)
+    purchase_price_inr: Optional[float] = Field(default=None, gt=0.0, le=10_000_000_000.0)
+    expected_monthly_rent_inr: Optional[float] = Field(default=None, ge=0.0, le=50_000_000.0)
+
+    @field_validator("horizon_months")
+    @classmethod
+    def check_report_horizon(cls, v: int) -> int:
+        if v not in {3, 6, 12, 24, 36}:
+            raise ValueError("horizon_months must be one of 3, 6, 12, 24, 36")
+        return v

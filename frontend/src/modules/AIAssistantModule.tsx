@@ -1,18 +1,33 @@
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
-  Send,
-  Bot,
-  Wrench,
-  ShieldCheck,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import {
   AlertTriangle,
-  ExternalLink,
-  RotateCcw,
-  Clock,
-  Info,
+  Bot,
   CheckCircle2,
+  Clock,
+  ExternalLink,
+  FileDown,
+  FileText,
+  GitBranch,
+  History,
+  Info,
+  RotateCcw,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  Wrench,
 } from "lucide-react";
 import { apiFetch } from "../api/client";
 import { Badge } from "../components/Badge";
+import { AuthUser, GeoHierarchy } from "../types/api";
 
 export interface AgentResponse {
   intent: string;
@@ -24,21 +39,66 @@ export interface AgentResponse {
     status: string;
     summary: string;
   }>;
+  research_steps?: Array<{
+    step: number;
+    title: string;
+    tool: string;
+    status: string;
+    detail: string;
+  }>;
   citations: Array<{
     source: string;
     data_origin: string;
+    verification_status?: string | null;
+    observation_period?: string | null;
     timestamp?: string | null;
     url?: string | null;
     note: string;
   }>;
+  source_discrepancies?: string[];
   data_freshness: string;
   model_info?: Record<string, unknown> | null;
   limitations: string[];
   refusal_or_caution?: string | null;
+  clarification_needed?: string | null;
+  suggested_follow_ups?: string[];
   session_id: string;
   conversation_turn?: number;
   synthesis_mode?: string;
   active_context?: { cities?: string[]; localities?: string[] };
+}
+
+interface HistoryItem {
+  id: number;
+  session_id: string;
+  user_query: string;
+  intent: string;
+  data_freshness: string;
+  created_at: string;
+}
+
+interface ResearchReportResponse {
+  report_id: string;
+  report_type: string;
+  title: string;
+  generated_at: string;
+  generated_by: string;
+  scope: {
+    city: string;
+    state: string;
+    locality: string | null;
+    property_category: string;
+    property_segment: string;
+    data_availability_status: string;
+  };
+  executive_summary: string;
+  key_findings: Array<{ text: string; fact_type: string }>;
+  metrics_table: Array<{ metric: string; value: string | number; unit: string; origin: string; period: string | null }>;
+  chart_series: Array<{ label: string; primary_value: number | null; secondary_value: number | null; series_a?: string }>;
+  sources_and_timestamps: Array<{ name: string; connection_status: string; verification_status: string; last_success_at: string | null }>;
+  methodology_and_assumptions: string[];
+  model_info: Record<string, unknown> | null;
+  limitations_and_disclosures: string[];
 }
 
 interface PromptChip {
@@ -52,15 +112,27 @@ const SUGGESTED_PROMPTS: PromptChip[] = [
   { category: "Compare", text: "Compare Sector 62 and Sector 150" },
   { category: "Valuation", text: "What is the estimated value of a 3 BHK 1600 sqft apartment in Dwarka?" },
   { category: "Forecast", text: "How reliable is the 12 month forecast for Gurugram?" },
+  { category: "Yield", text: "What is the rental yield and historical appreciation in Noida Sector 150?" },
   { category: "Gating", text: "What is the forecast for Mumbai?" },
   { category: "Infra", text: "Which infrastructure developments affect Sector 150?" },
+  { category: "Trust", text: "Check data freshness and source reliability for Noida" },
   { category: "Coverage", text: "Which cities currently have verified or demo data?" },
+];
+
+const REPORT_TYPES = [
+  { id: "city_market", label: "City Market Research" },
+  { id: "locality_intelligence", label: "Locality Intelligence" },
+  { id: "property_valuation", label: "Property Valuation" },
+  { id: "forecast_analysis", label: "Forecast Analysis" },
+  { id: "locality_comparison", label: "Locality Comparison" },
+  { id: "investment_yield", label: "Investment & Rental Yield" },
+  { id: "market_surveillance", label: "Market Surveillance" },
 ];
 
 function originBadgeTone(origin: string): "amber" | "teal" | "emerald" | "slate" {
   const lower = (origin || "").toLowerCase();
-  if (lower.includes("synthetic")) return "amber";
-  if (lower.includes("curated") || lower.includes("verified")) return "teal";
+  if (lower.includes("synthetic") || lower.includes("assumption") || lower.includes("hypothetical")) return "amber";
+  if (lower.includes("curated") || lower.includes("verified") || lower.includes("model")) return "teal";
   if (lower.includes("live") || lower.includes("official")) return "emerald";
   return "slate";
 }
@@ -71,7 +143,13 @@ function synthesisLabel(mode?: string): { label: string; tone: "teal" | "emerald
   return { label: "DETERMINISTIC TOOL SYNTHESIS", tone: "teal" };
 }
 
-export const AIAssistantModule: React.FC = () => {
+export const AIAssistantModule: React.FC<{
+  user?: AuthUser | null;
+  geo?: GeoHierarchy | null;
+}> = ({ user = null, geo = null }) => {
+  const [internalGeo, setInternalGeo] = useState<GeoHierarchy | null>(geo);
+  const activeGeo = geo || internalGeo;
+
   const [query, setQuery] = useState("");
   const [sessionId, setSessionId] = useState<string | undefined>(undefined);
   const [messages, setMessages] = useState<Array<{ q: string; res: AgentResponse; askedAt: string }>>([]);
@@ -79,11 +157,85 @@ export const AIAssistantModule: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [lastFailedQuery, setLastFailedQuery] = useState<string | null>(null);
 
+  // History panel state
+  const [showHistory, setShowHistory] = useState(false);
+  const [historyItems, setHistoryItems] = useState<HistoryItem[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+
+  // Report generator panel state
+  const [showReportPanel, setShowReportPanel] = useState(false);
+  const [reportType, setReportType] = useState<string>("city_market");
+  const [repCityId, setRepCityId] = useState<string>("");
+  const [repLocId, setRepLocId] = useState<string>("");
+  const [repHorizon, setRepHorizon] = useState<number>(12);
+  const [repPrice, setRepPrice] = useState<string>("12000000");
+  const [repRent, setRepRent] = useState<string>("38000");
+  const [reportData, setReportData] = useState<ResearchReportResponse | null>(null);
+  const [reportLoading, setReportLoading] = useState(false);
+  const [pdfLoading, setPdfLoading] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (showReportPanel && !activeGeo) {
+      apiFetch<GeoHierarchy>("/market/states")
+        .then(setInternalGeo)
+        .catch(() => {});
+    }
+  }, [showReportPanel, activeGeo]);
+
+  useEffect(() => {
+    if (activeGeo?.cities.length && !repCityId) {
+      const noida = activeGeo.cities.find((c) => c.name === "Noida") || activeGeo.cities[0];
+      setRepCityId(String(noida.id));
+    }
+  }, [activeGeo, repCityId]);
+
+  const repLocalities = useMemo(() => {
+    if (!activeGeo || !repCityId) return [];
+    return activeGeo.localities.filter((l) => String(l.city_id) === repCityId);
+  }, [activeGeo, repCityId]);
+
   const latestContext = messages.length > 0 ? messages[messages.length - 1].res.active_context : undefined;
   const activeGeoTags = [
     ...(latestContext?.cities || []),
     ...(latestContext?.localities || []),
   ];
+
+  const loadHistory = async () => {
+    setLoadingHistory(true);
+    try {
+      const res = await apiFetch<{ items: HistoryItem[] }>("/agent/history?limit=15");
+      setHistoryItems(res.items || []);
+    } catch {
+      setHistoryItems([]);
+    } finally {
+      setLoadingHistory(false);
+    }
+  };
+
+  const openPastSession = async (sid: string) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await apiFetch<{
+        session_id: string;
+        turns: Array<{ user_query: string; response: AgentResponse; created_at: string }>;
+      }>(`/agent/sessions/${sid}`);
+      setSessionId(res.session_id);
+      setMessages(
+        (res.turns || []).map((t) => ({
+          q: t.user_query,
+          res: t.response,
+          askedAt: new Date(t.created_at).toLocaleTimeString(),
+        }))
+      );
+      setShowHistory(false);
+    } catch (e) {
+      setError((e as Error).message || "Failed to load saved session.");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const submitQuery = async (text: string) => {
     const trimmed = text.trim();
@@ -107,6 +259,64 @@ export const AIAssistantModule: React.FC = () => {
       setLastFailedQuery(trimmed);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const buildReportPayload = () => ({
+    report_type: reportType,
+    city_id: repCityId ? Number(repCityId) : null,
+    locality_id: repLocId ? Number(repLocId) : null,
+    horizon_months: repHorizon,
+    purchase_price_inr: reportType === "investment_yield" && repPrice ? Number(repPrice) : null,
+    expected_monthly_rent_inr: reportType === "investment_yield" && repRent ? Number(repRent) : null,
+  });
+
+  const handleGenerateReport = async () => {
+    setReportLoading(true);
+    setReportError(null);
+    try {
+      const res = await apiFetch<ResearchReportResponse>("/agent/reports/generate", {
+        method: "POST",
+        body: JSON.stringify(buildReportPayload()),
+      });
+      setReportData(res);
+    } catch (e) {
+      setReportError((e as Error).message || "Sign in (top bar) to generate audited research reports.");
+    } finally {
+      setReportLoading(false);
+    }
+  };
+
+  const handleDownloadPdf = async () => {
+    setPdfLoading(true);
+    setReportError(null);
+    try {
+      const token = localStorage.getItem("prophecy_token");
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+
+      const resp = await fetch("/api/v1/agent/reports/export-pdf", {
+        method: "POST",
+        headers,
+        body: JSON.stringify(buildReportPayload()),
+      });
+      if (!resp.ok) {
+        const errBody = await resp.json().catch(() => ({}));
+        throw new Error(errBody.detail || `PDF export failed (HTTP ${resp.status}). Sign in first if required.`);
+      }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `prophecy_${reportType}_report.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setReportError((e as Error).message);
+    } finally {
+      setPdfLoading(false);
     }
   };
 
@@ -137,6 +347,28 @@ export const AIAssistantModule: React.FC = () => {
               Context: {activeGeoTags.join(", ")}
             </span>
           )}
+          <button
+            type="button"
+            onClick={() => {
+              const next = !showHistory;
+              setShowHistory(next);
+              if (next) void loadHistory();
+            }}
+            className="px-2.5 py-1 rounded bg-navy-900 border border-slate-700 hover:border-teal-500 text-xs text-slate-200 flex items-center gap-1"
+          >
+            <History className="w-3 h-3 text-sky-400" /> Research History
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowReportPanel((v) => !v)}
+            className={`px-2.5 py-1 rounded border text-xs flex items-center gap-1 ${
+              showReportPanel
+                ? "bg-teal-600/20 border-teal-500 text-teal-200"
+                : "bg-navy-900 border-slate-700 hover:border-teal-500 text-slate-200"
+            }`}
+          >
+            <FileText className="w-3 h-3 text-teal-400" /> Research Reports &amp; PDF
+          </button>
           {messages.length > 0 && (
             <button
               type="button"
@@ -149,6 +381,243 @@ export const AIAssistantModule: React.FC = () => {
           <Badge label="TOOL-GROUNDED • ZERO HALLUCINATION MODE" tone="teal" />
         </div>
       </div>
+
+      {/* Collapsible Research History Drawer */}
+      {showHistory && (
+        <div className="bg-navy-900 border border-slate-800 rounded-lg p-3.5 text-xs space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="font-semibold text-slate-200">Saved Research Sessions</span>
+            {loadingHistory && <span className="text-teal-400">Loading history...</span>}
+          </div>
+          {historyItems.length === 0 ? (
+            <div className="text-slate-400">No saved research turns accessible for current user session.</div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2 max-h-44 overflow-y-auto">
+              {historyItems.map((h) => (
+                <button
+                  key={h.id}
+                  type="button"
+                  onClick={() => openPastSession(h.session_id)}
+                  className="text-left p-2 rounded bg-navy-950 border border-slate-800 hover:border-teal-500/60 space-y-0.5"
+                >
+                  <div className="text-slate-200 font-medium truncate">{h.user_query}</div>
+                  <div className="text-[10px] text-slate-400 flex items-center justify-between">
+                    <span>{h.intent}</span>
+                    <span>{new Date(h.created_at).toLocaleDateString()}</span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Automated Research Report & PDF Generator */}
+      {showReportPanel && (
+        <div className="bg-navy-900 border border-teal-800/50 rounded-lg p-4 text-xs space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-100 flex items-center gap-1.5">
+                <FileText className="w-4 h-4 text-teal-400" /> Structured Research Report &amp; PDF Exporter
+              </h2>
+              <p className="text-[11px] text-slate-400">
+                Audited backend compilation across all 7 PROPHECY AI domains. Requires sign-in ({user ? `Signed in: ${user.email}` : "currently unauthenticated"}).
+              </p>
+            </div>
+            <Badge label="SYNTHETIC & HYPOTHETICAL LABELS PRESERVED" tone="amber" />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+            <div>
+              <label className="text-[11px] text-slate-400 block mb-1" htmlFor="rep-type">
+                Report Scope Type
+              </label>
+              <select
+                id="rep-type"
+                value={reportType}
+                onChange={(e) => setReportType(e.target.value)}
+                className="w-full bg-navy-950 border border-slate-700 rounded px-2 py-1.5 text-slate-100"
+              >
+                {REPORT_TYPES.map((rt) => (
+                  <option key={rt.id} value={rt.id}>
+                    {rt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="text-[11px] text-slate-400 block mb-1" htmlFor="rep-city">
+                City
+              </label>
+              <select
+                id="rep-city"
+                value={repCityId}
+                onChange={(e) => {
+                  setRepCityId(e.target.value);
+                  setRepLocId("");
+                }}
+                className="w-full bg-navy-950 border border-slate-700 rounded px-2 py-1.5 text-slate-100"
+              >
+                {activeGeo?.cities.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="text-[11px] text-slate-400 block mb-1" htmlFor="rep-loc">
+                Locality (Optional)
+              </label>
+              <select
+                id="rep-loc"
+                value={repLocId}
+                onChange={(e) => setRepLocId(e.target.value)}
+                className="w-full bg-navy-950 border border-slate-700 rounded px-2 py-1.5 text-slate-100"
+              >
+                <option value="">City-wide Scope</option>
+                {repLocalities.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {reportType === "investment_yield" ? (
+              <>
+                <div>
+                  <label className="text-[11px] text-slate-400 block mb-1" htmlFor="rep-price">
+                    Price Assumption (₹)
+                  </label>
+                  <input
+                    id="rep-price"
+                    type="number"
+                    value={repPrice}
+                    onChange={(e) => setRepPrice(e.target.value)}
+                    className="w-full bg-navy-950 border border-slate-700 rounded px-2 py-1.5 text-slate-100 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-slate-400 block mb-1" htmlFor="rep-rent">
+                    Rent Assumption (₹/mo)
+                  </label>
+                  <input
+                    id="rep-rent"
+                    type="number"
+                    value={repRent}
+                    onChange={(e) => setRepRent(e.target.value)}
+                    className="w-full bg-navy-950 border border-slate-700 rounded px-2 py-1.5 text-slate-100 font-mono"
+                  />
+                </div>
+              </>
+            ) : (
+              <div>
+                <label className="text-[11px] text-slate-400 block mb-1" htmlFor="rep-horizon">
+                  Horizon (Forecast)
+                </label>
+                <select
+                  id="rep-horizon"
+                  value={repHorizon}
+                  onChange={(e) => setRepHorizon(Number(e.target.value))}
+                  className="w-full bg-navy-950 border border-slate-700 rounded px-2 py-1.5 text-slate-100"
+                >
+                  {[3, 6, 12, 24, 36].map((h) => (
+                    <option key={h} value={h}>
+                      {h} Months
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="flex items-end gap-2 lg:col-span-2">
+              <button
+                type="button"
+                onClick={handleGenerateReport}
+                disabled={reportLoading}
+                className="px-3 py-1.5 rounded bg-teal-600 hover:bg-teal-500 text-white font-medium disabled:opacity-50"
+              >
+                {reportLoading ? "Compiling..." : "Generate Report"}
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadPdf}
+                disabled={pdfLoading}
+                className="px-3 py-1.5 rounded bg-sky-600/80 hover:bg-sky-500 text-white font-medium flex items-center gap-1 disabled:opacity-50"
+              >
+                <FileDown className="w-3.5 h-3.5" /> {pdfLoading ? "Exporting..." : "Export PDF"}
+              </button>
+            </div>
+          </div>
+
+          {reportError && (
+            <div role="alert" className="p-2.5 rounded bg-rose-950/50 border border-rose-500/40 text-rose-200">
+              {reportError}
+            </div>
+          )}
+
+          {reportData && (
+            <div className="p-3.5 rounded bg-navy-950 border border-slate-800 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                <div>
+                  <div className="font-semibold text-slate-100 text-sm">{reportData.title}</div>
+                  <div className="text-[11px] text-slate-400">
+                    ID: {reportData.report_id} • Scope: {reportData.scope.city}
+                    {reportData.scope.locality ? ` / ${reportData.scope.locality}` : ""} • Generated:{" "}
+                    {reportData.generated_at.slice(0, 19)}Z
+                  </div>
+                </div>
+                <Badge label={reportData.scope.data_availability_status} tone="sky" />
+              </div>
+
+              <div className="text-slate-300 leading-relaxed">{reportData.executive_summary}</div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+                <div className="lg:col-span-7 space-y-1.5">
+                  <div className="font-semibold text-slate-200 text-[11px]">Evidence-Labeled Key Findings</div>
+                  {reportData.key_findings.map((kf, i) => (
+                    <div key={i} className="p-2 rounded bg-navy-900 border border-slate-800 flex items-start gap-2">
+                      <Badge label={kf.fact_type} tone={originBadgeTone(kf.fact_type)} />
+                      <span className="text-slate-300">{kf.text}</span>
+                    </div>
+                  ))}
+                </div>
+
+                {reportData.chart_series.length > 0 && (
+                  <div className="lg:col-span-5 bg-navy-900 border border-slate-800 rounded p-2.5">
+                    <div className="text-[11px] font-medium text-slate-300 mb-1">
+                      {reportData.chart_series[0].series_a || "Report Visual Series"}
+                    </div>
+                    <div className="h-40">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={reportData.chart_series}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                          <XAxis dataKey="label" tick={{ fill: "#94a3b8", fontSize: 9 }} />
+                          <YAxis tick={{ fill: "#94a3b8", fontSize: 9 }} />
+                          <Tooltip contentStyle={{ backgroundColor: "#0f172a", borderColor: "#1e293b", fontSize: 10 }} />
+                          <Bar dataKey="primary_value" name={reportData.chart_series[0].series_a || "Value"} fill="#14b8a6" />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="text-[11px] text-amber-300/90 space-y-0.5 pt-2 border-t border-slate-800">
+                <div className="font-semibold">Explicit Limitations &amp; Non-Guarantee Disclosures</div>
+                {reportData.limitations_and_disclosures.map((lim, i) => (
+                  <div key={i} className="text-slate-400">
+                    • {lim}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Suggested Research Prompts */}
       <div className="space-y-1.5">
@@ -172,24 +641,27 @@ export const AIAssistantModule: React.FC = () => {
       </div>
 
       {/* Conversation Transcript */}
-      <div className="bg-navy-900 border border-slate-800 rounded-lg p-4 min-h-[380px] max-h-[580px] overflow-y-auto space-y-5">
+      <div className="bg-navy-900 border border-slate-800 rounded-lg p-4 min-h-[380px] max-h-[620px] overflow-y-auto space-y-5">
         {messages.length === 0 && !loading ? (
           <div className="text-center py-14 text-xs text-slate-400 space-y-2.5 max-w-xl mx-auto">
             <Bot className="w-9 h-9 text-teal-400 mx-auto" />
             <div className="text-sm font-medium text-slate-200">
-              Ask about Indian cities, locality trends, valuations, forecasts, or infrastructure
+              Ask about Indian cities, locality trends, valuations, forecasts, rental yields, or infrastructure
             </div>
             <p className="text-[11px] text-slate-400 leading-relaxed">
-              Every response invokes allowlisted FastAPI &amp; ML tools, enforces anti-injection filters, separates{" "}
-              <span className="text-amber-300">synthetic_demo</span> series from curated references, and refuses
-              unsupported cities or autonomous property transactions. Follow-up questions automatically inherit your active session geography.
+              Every response invokes allowlisted FastAPI &amp; ML tools in multi-step research pipelines, separates{" "}
+              <span className="text-amber-300">synthetic_demo</span> series from curated references, surfaces
+              asking-vs-registered discrepancies, and refuses unsupported cities or autonomous transactions.
             </p>
           </div>
         ) : (
           messages.map((m, idx) => {
             const synth = synthesisLabel(m.res.synthesis_mode);
             const tools = m.res.tools_executed || [];
+            const steps = m.res.research_steps || [];
             const citations = m.res.citations || [];
+            const discrepancies = m.res.source_discrepancies || [];
+            const followUps = m.res.suggested_follow_ups || [];
             const findings = m.res.key_findings || [];
             const limitations = m.res.limitations || [];
             return (
@@ -213,6 +685,21 @@ export const AIAssistantModule: React.FC = () => {
                     </span>
                   </div>
 
+                  {steps.length > 1 && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-300 bg-navy-900/70 border border-slate-800 rounded px-2.5 py-1.5">
+                      <GitBranch className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+                      <span className="font-medium text-slate-400 mr-1">Workflow:</span>
+                      {steps.map((st, si) => (
+                        <span key={si} className="flex items-center gap-1">
+                          <span className={st.status === "success" ? "text-teal-300" : "text-rose-300"}>
+                            {st.step}. {st.title}
+                          </span>
+                          {si < steps.length - 1 && <span className="text-slate-600">→</span>}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
                   {m.res.refusal_or_caution && (
                     <div
                       role="alert"
@@ -220,6 +707,28 @@ export const AIAssistantModule: React.FC = () => {
                     >
                       <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
                       <span>{m.res.refusal_or_caution}</span>
+                    </div>
+                  )}
+
+                  {m.res.clarification_needed && (
+                    <div className="p-2.5 rounded bg-sky-950/40 border border-sky-700/60 text-sky-200 flex items-start gap-2">
+                      <Info className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-semibold">Clarification Needed:</span> {m.res.clarification_needed}
+                      </div>
+                    </div>
+                  )}
+
+                  {discrepancies.length > 0 && (
+                    <div className="p-2.5 rounded bg-amber-950/40 border border-amber-700/60 text-amber-200 space-y-1">
+                      <div className="font-semibold text-[11px] flex items-center gap-1">
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-400" /> Source &amp; Metric Discrepancies Detected
+                      </div>
+                      {discrepancies.map((d, di) => (
+                        <div key={di} className="text-[11px]">
+                          • {d}
+                        </div>
+                      ))}
                     </div>
                   )}
 
@@ -267,12 +776,15 @@ export const AIAssistantModule: React.FC = () => {
 
                   {citations.length > 0 && (
                     <div className="pt-2 border-t border-slate-800/80 text-[11px] text-slate-400 space-y-1.5">
-                      <div className="font-medium text-slate-300">Citations, Origin &amp; Timestamps:</div>
+                      <div className="font-medium text-slate-300">Citations, Verification &amp; Timestamps:</div>
                       <div className="space-y-1">
                         {citations.map((c, i) => (
                           <div key={i} className="flex flex-wrap items-center gap-1.5">
                             <span className="text-slate-200">• {c.source}</span>
                             <Badge label={c.data_origin} tone={originBadgeTone(c.data_origin)} />
+                            {c.verification_status && (
+                              <Badge label={c.verification_status} tone="slate" />
+                            )}
                             {c.timestamp && (
                               <span className="font-mono text-[10px] text-slate-400">[{c.timestamp}]</span>
                             )}
@@ -305,6 +817,27 @@ export const AIAssistantModule: React.FC = () => {
                       </ul>
                     </div>
                   )}
+
+                  {followUps.length > 0 && (
+                    <div className="pt-2 border-t border-slate-800/80 space-y-1.5">
+                      <div className="text-[11px] text-slate-400 flex items-center gap-1">
+                        <Sparkles className="w-3 h-3 text-teal-400" /> Context-Aware Follow-Up Questions
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {followUps.map((fq) => (
+                          <button
+                            key={fq}
+                            type="button"
+                            onClick={() => submitQuery(fq)}
+                            disabled={loading}
+                            className="text-[11px] px-2 py-1 rounded bg-navy-900 border border-slate-700 hover:border-teal-500 text-teal-200 transition"
+                          >
+                            {fq}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             );
@@ -314,7 +847,7 @@ export const AIAssistantModule: React.FC = () => {
         {loading && (
           <div className="p-3 rounded-lg bg-navy-950 border border-teal-800/50 text-xs text-teal-200 flex items-center gap-2">
             <Bot className="w-4 h-4 animate-pulse text-teal-400" />
-            <span>Executing validated backend tools, checking freshness, and verifying citations...</span>
+            <span>Executing multi-step backend research tools, checking freshness, and verifying citations...</span>
           </div>
         )}
       </div>
@@ -349,7 +882,7 @@ export const AIAssistantModule: React.FC = () => {
           aria-label="AI Research Question"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Ask PROPHECY AI about Indian cities, valuations, forecasts, comparisons, or follow up..."
+          placeholder="Ask PROPHECY AI about Indian cities, valuations, forecasts, yields, source trust, or follow up..."
           className="flex-1 bg-navy-900 border border-slate-700 rounded-lg px-3.5 py-2.5 text-xs text-slate-100 focus:outline-none focus:border-teal-500"
         />
         <button
