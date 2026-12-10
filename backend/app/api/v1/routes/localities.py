@@ -1,7 +1,9 @@
 import math
 from typing import Any, Dict, List, Optional
 
+import numpy as np
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sklearn.cluster import DBSCAN
 from sqlalchemy import desc, func
 from sqlalchemy.orm import Session
 
@@ -184,6 +186,281 @@ def list_localities(
     }
 
 
+@router.get("/geospatial/analysis")
+def get_geospatial_analysis(
+    city_id: Optional[int] = Query(default=None, ge=1),
+    state_id: Optional[int] = Query(default=None, ge=1),
+    selected_locality_id: Optional[int] = Query(default=None, ge=1),
+    property_category: Optional[str] = Query(default=None),
+    property_segment: Optional[str] = Query(default=None),
+    metric: str = Query(default="median_psf", pattern="^(median_psf|yoy_movement|listing_activity)$"),
+    db: Session = Depends(get_db),
+):
+    q = (
+        db.query(Locality, City, State)
+        .join(City, Locality.city_id == City.id)
+        .join(State, City.state_id == State.id)
+    )
+    if city_id is not None:
+        q = q.filter(Locality.city_id == city_id)
+    if state_id is not None:
+        q = q.filter(City.state_id == state_id)
+    rows = q.order_by(City.is_pilot.desc(), Locality.name.asc()).all()
+
+    obs_cat = property_category if property_category in {"apartment", "builder_floor"} else "apartment"
+    obs_seg = property_segment if property_segment in {"residential", "commercial"} else "residential"
+
+    obs_rows = (
+        db.query(MarketObservation)
+        .filter(
+            MarketObservation.property_category == obs_cat,
+            MarketObservation.property_segment == obs_seg,
+            MarketObservation.validation_status == "validated",
+        )
+        .order_by(MarketObservation.period_date.asc())
+        .all()
+    )
+    ask_latest: Dict[int, MarketObservation] = {}
+    reg_latest: Dict[int, MarketObservation] = {}
+    ask_months: Dict[int, set] = {}
+    for o in obs_rows:
+        if o.observation_type == "asking_price":
+            ask_latest[o.locality_id] = o
+            ask_months.setdefault(o.locality_id, set()).add(o.period_date)
+        elif o.observation_type == "registered_transaction":
+            reg_latest[o.locality_id] = o
+
+    lst_q = db.query(PropertyListing.locality_id, func.count(PropertyListing.id)).filter(
+        PropertyListing.validation_status == "validated",
+        PropertyListing.is_duplicate.is_(False),
+    )
+    if property_category:
+        lst_q = lst_q.filter(PropertyListing.property_type == property_category)
+    if property_segment:
+        lst_q = lst_q.filter(PropertyListing.property_segment == property_segment)
+    lst_counts = dict(lst_q.group_by(PropertyListing.locality_id).all())
+
+    txn_q = db.query(Transaction.locality_id, func.count(Transaction.id)).filter(
+        Transaction.validation_status == "validated"
+    )
+    if property_category:
+        txn_q = txn_q.filter(Transaction.property_type == property_category)
+    if property_segment:
+        txn_q = txn_q.filter(Transaction.property_segment == property_segment)
+    txn_counts = dict(txn_q.group_by(Transaction.locality_id).all())
+
+    raw_points: List[Dict[str, Any]] = []
+    source_ids = set()
+    latest_obs_period = None
+    latest_collect_ts = None
+
+    for l, c, s in rows:
+        ask = ask_latest.get(l.id)
+        reg = reg_latest.get(l.id)
+        m_cnt = len(ask_months.get(l.id, set()))
+        ask_psf = ask.median_price_sqft_inr if ask else (l.median_price_sqft_inr if not property_segment or property_segment == "residential" else None)
+        reg_psf = reg.median_price_sqft_inr if reg else None
+        yoy_pct = ask.yoy_change_pct if (ask and m_cnt >= 12) else None
+        act_cnt = int(lst_counts.get(l.id, 0)) + int(txn_counts.get(l.id, 0))
+        if ask:
+            source_ids.add(ask.source_id)
+            if latest_obs_period is None or ask.period_date > latest_obs_period:
+                latest_obs_period = ask.period_date
+            if latest_collect_ts is None or ask.collection_timestamp > latest_collect_ts:
+                latest_collect_ts = ask.collection_timestamp
+
+        if metric == "median_psf":
+            metric_val = ask_psf
+        elif metric == "yoy_movement":
+            metric_val = yoy_pct
+        else:
+            metric_val = float(act_cnt) if act_cnt > 0 else None
+
+        if ask_psf is None:
+            seg_band = "insufficient_data"
+        elif ask_psf >= 15000:
+            seg_band = "premium_tier"
+        elif ask_psf >= 10000:
+            seg_band = "upper_mid"
+        else:
+            seg_band = "mid_affordable"
+
+        raw_points.append(
+            {
+                "locality_id": l.id,
+                "locality_name": l.name,
+                "city_id": c.id,
+                "city_name": c.name,
+                "state_name": s.name,
+                "latitude": l.latitude,
+                "longitude": l.longitude,
+                "asking_psf_inr": ask_psf,
+                "registered_psf_inr": reg_psf,
+                "yoy_change_pct": yoy_pct,
+                "activity_count": act_cnt,
+                "observation_months": m_cnt,
+                "metric_value": round(float(metric_val), 2) if metric_val is not None else None,
+                "intensity": 0.0,
+                "market_segment_band": seg_band,
+                "spatial_cluster_id": None,
+                "data_availability_status": l.data_availability_status,
+                "is_synthetic": bool(ask.is_synthetic) if ask else ("demonstration" in l.data_availability_status or "partial" in l.data_availability_status),
+                "data_origin": ask.data_origin if ask else l.data_availability_status,
+                "has_geojson_boundary": l.boundary_geojson is not None,
+            }
+        )
+
+    # Normalize heatmap intensities [0..1] only across points with non-null metric values
+    valid_vals = [p["metric_value"] for p in raw_points if p["metric_value"] is not None]
+    if valid_vals:
+        vmin, vmax = min(valid_vals), max(valid_vals)
+        span = vmax - vmin
+        for p in raw_points:
+            if p["metric_value"] is not None:
+                p["intensity"] = round((p["metric_value"] - vmin) / span, 3) if span > 1e-6 else 0.6
+
+    # Spatial Clustering (DBSCAN) where >= 5 priced points exist
+    cluster_candidates = [p for p in raw_points if p["latitude"] is not None and p["longitude"] is not None and p["asking_psf_inr"] is not None]
+    clustering_status = "insufficient_points"
+    cluster_summary: Dict[str, int] = {}
+    if len(cluster_candidates) >= 5:
+        feats = np.array(
+            [
+                [p["latitude"] / 0.12, p["longitude"] / 0.12, p["asking_psf_inr"] / 3500.0]
+                for p in cluster_candidates
+            ],
+            dtype=np.float64,
+        )
+        labels = DBSCAN(eps=1.35, min_samples=3).fit_predict(feats)
+        clustering_status = "computed"
+        for pt, lbl in zip(cluster_candidates, labels):
+            lbl_int = int(lbl)
+            pt["spatial_cluster_id"] = lbl_int
+            key = "spatial_outlier" if lbl_int == -1 else f"cluster_{lbl_int}"
+            cluster_summary[key] = cluster_summary.get(key, 0) + 1
+
+    # Anchor locality for infrastructure proximity & neighbouring comparison
+    anchor = None
+    if selected_locality_id is not None:
+        anchor = db.query(Locality).filter(Locality.id == selected_locality_id).first()
+    elif rows:
+        anchor = rows[0][0]
+
+    infra_q = db.query(InfrastructureProject)
+    if city_id is not None:
+        infra_q = infra_q.filter(InfrastructureProject.city_id == city_id)
+    elif anchor is not None:
+        infra_q = infra_q.filter(InfrastructureProject.city_id == anchor.city_id)
+    infra_rows = infra_q.order_by(InfrastructureProject.expected_completion_year.asc()).all()
+
+    infra_proximity: List[Dict[str, Any]] = []
+    for p in infra_rows:
+        dist_km = None
+        if anchor and p.latitude is not None and p.longitude is not None:
+            dist_km = round(_haversine_km(anchor.latitude, anchor.longitude, p.latitude, p.longitude), 2)
+        infra_proximity.append(
+            {
+                "id": p.id,
+                "name": p.name,
+                "category": p.category,
+                "status": p.status,
+                "corridor_or_line": p.corridor_or_line,
+                "expected_completion_year": p.expected_completion_year,
+                "impact_radius_km": p.impact_radius_km,
+                "distance_km": dist_km,
+                "within_impact_radius": bool(dist_km is not None and dist_km <= (p.impact_radius_km or 3.0)),
+                "verification_status": p.verification_status,
+                "source_url": p.source_url,
+                "retrieved_at": p.retrieved_at.isoformat() if p.retrieved_at else None,
+            }
+        )
+    infra_proximity.sort(key=lambda x: (x["distance_km"] is None, x["distance_km"] or 9999.0))
+
+    # Neighbouring locality comparison (within 15 km verified Haversine)
+    neighbours: List[Dict[str, Any]] = []
+    if anchor:
+        all_locs = db.query(Locality, City).join(City, Locality.city_id == City.id).all()
+        anchor_psf = ask_latest[anchor.id].median_price_sqft_inr if anchor.id in ask_latest else anchor.median_price_sqft_inr
+        for other_l, other_c in all_locs:
+            if other_l.id == anchor.id:
+                continue
+            dist = round(_haversine_km(anchor.latitude, anchor.longitude, other_l.latitude, other_l.longitude), 2)
+            if dist <= 15.0:
+                o_ask = ask_latest[other_l.id].median_price_sqft_inr if other_l.id in ask_latest else other_l.median_price_sqft_inr
+                o_reg = reg_latest[other_l.id].median_price_sqft_inr if other_l.id in reg_latest else None
+                gap_inr = round(o_ask - anchor_psf, 1) if (o_ask is not None and anchor_psf is not None) else None
+                gap_pct = round(gap_inr / anchor_psf * 100.0, 2) if (gap_inr is not None and anchor_psf) else None
+                neighbours.append(
+                    {
+                        "locality_id": other_l.id,
+                        "locality_name": other_l.name,
+                        "city_name": other_c.name,
+                        "distance_km": dist,
+                        "asking_psf_inr": o_ask,
+                        "registered_psf_inr": o_reg,
+                        "price_gap_inr": gap_inr,
+                        "price_gap_pct": gap_pct,
+                        "is_synthetic": "demonstration" in other_l.data_availability_status or "partial" in other_l.data_availability_status,
+                    }
+                )
+        neighbours.sort(key=lambda x: x["distance_km"])
+
+    sources = (
+        db.query(DataSource).filter(DataSource.id.in_(list(source_ids))).all()
+        if source_ids
+        else db.query(DataSource).filter(DataSource.slug == "synthetic_demo_engine").all()
+    )
+    polygon_count = sum(1 for p in raw_points if p["has_geojson_boundary"])
+
+    return {
+        "metric": metric,
+        "filters": {
+            "city_id": city_id,
+            "state_id": state_id,
+            "property_category": property_category,
+            "property_segment": property_segment,
+        },
+        "anchor_locality": (
+            {"id": anchor.id, "name": anchor.name, "latitude": anchor.latitude, "longitude": anchor.longitude}
+            if anchor
+            else None
+        ),
+        "heatmap_points": raw_points,
+        "clustering": {
+            "status": clustering_status,
+            "algorithm": "DBSCAN(eps=1.35, min_samples=3)",
+            "summary": cluster_summary,
+        },
+        "infrastructure_proximity": infra_proximity,
+        "neighbouring_localities": neighbours,
+        "provenance": {
+            "boundary_polygons_available": polygon_count,
+            "boundary_status": (
+                "geojson_polygons_loaded" if polygon_count > 0 else "point_coordinates_only_no_polygons_ingested"
+            ),
+            "amenities_status": "verified_infrastructure_corridors_only_no_unverified_pois",
+            "latest_observation_period": latest_obs_period.isoformat() if latest_obs_period else None,
+            "latest_collection_timestamp": latest_collect_ts.isoformat() if latest_collect_ts else None,
+            "sources": [
+                {
+                    "name": s.name,
+                    "slug": s.slug,
+                    "connection_status": s.connection_status,
+                    "verification_status": s.verification_status,
+                    "source_attribution": s.source_attribution,
+                    "last_success_at": s.last_success_at.isoformat() if s.last_success_at else None,
+                }
+                for s in sources
+            ],
+            "limitations": [
+                "Locality polygons (GeoJSON) are not fabricated; markers and thermal buffers anchor to verified centroid coordinates.",
+                "Amenities & transit proximity use curated public InfrastructureProject records only (no synthetic third-party POIs).",
+                "Pilot asking/registered PSF heat values originate from synthetic_demo baselines.",
+            ],
+        },
+    }
+
+
 @router.get("/{locality_id}")
 def get_locality_detail(locality_id: int, db: Session = Depends(get_db)):
     row = (
@@ -314,6 +591,8 @@ def get_locality_detail(locality_id: int, db: Session = Depends(get_db)):
                 "name": s.name,
                 "slug": s.slug,
                 "connection_status": s.connection_status,
+                "verification_status": s.verification_status,
+                "source_attribution": s.source_attribution,
                 "license_notes": s.license_notes,
             }
             for s in sources

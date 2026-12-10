@@ -8,6 +8,7 @@ import {
   Calculator,
   Database,
   Globe2,
+  Landmark,
   LayoutDashboard,
   LineChart,
   LogIn,
@@ -24,6 +25,7 @@ import { Badge } from "./components/Badge";
 import { AIAssistantModule } from "./modules/AIAssistantModule";
 import { AlertsModule } from "./modules/AlertsModule";
 import { DataReliabilityModule } from "./modules/DataReliabilityModule";
+import { InvestmentYieldModule } from "./modules/InvestmentYieldModule";
 import { LocalityComparisonModule } from "./modules/LocalityComparisonModule";
 import { LocalityExplorerModule } from "./modules/LocalityExplorerModule";
 import { MarketIntelligenceModule } from "./modules/MarketIntelligenceModule";
@@ -41,6 +43,7 @@ const NAV_ITEMS: Array<{ id: NavModule; label: string; icon: React.ReactNode }> 
   { id: "market", label: "Market Intelligence", icon: <BarChart3 className="w-4 h-4" /> },
   { id: "forecasting", label: "Price Forecasting", icon: <TrendingUp className="w-4 h-4" /> },
   { id: "valuation", label: "Property Valuation", icon: <Calculator className="w-4 h-4" /> },
+  { id: "investment", label: "Investment & Rental Yield", icon: <Landmark className="w-4 h-4" /> },
   { id: "explorer", label: "Locality Explorer", icon: <Globe2 className="w-4 h-4" /> },
   { id: "compare", label: "Locality Comparison", icon: <ArrowLeftRight className="w-4 h-4" /> },
   { id: "surveillance", label: "Market Surveillance", icon: <ShieldAlert className="w-4 h-4" /> },
@@ -57,6 +60,10 @@ export function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [geo, setGeo] = useState<GeoHierarchy | null>(null);
   const [compareIds, setCompareIds] = useState<number[]>([]);
+  const [investmentScope, setInvestmentScope] = useState<{ cityId: number | null; localityId: number | null }>({
+    cityId: null,
+    localityId: null,
+  });
 
   const handleToggleCompare = (locId: number) => {
     setCompareIds((prev) => {
@@ -113,6 +120,14 @@ export function App() {
         return <PriceForecastingModule geo={geo} />;
       case "valuation":
         return <PropertyValuationModule geo={geo} />;
+      case "investment":
+        return (
+          <InvestmentYieldModule
+            geo={geo}
+            initialCityId={investmentScope.cityId}
+            initialLocalityId={investmentScope.localityId}
+          />
+        );
       case "explorer":
         return (
           <LocalityExplorerModule
@@ -120,6 +135,10 @@ export function App() {
             compareIds={compareIds}
             onToggleCompare={handleToggleCompare}
             onOpenCompare={() => setActive("compare")}
+            onOpenInvestment={(cityId, localityId) => {
+              setInvestmentScope({ cityId, localityId });
+              setActive("investment");
+            }}
           />
         );
       case "compare":

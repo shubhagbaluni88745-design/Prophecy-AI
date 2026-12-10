@@ -6,6 +6,7 @@ import { LocalityItem } from "../types/api";
 import { formatPSF } from "../api/client";
 
 export type MapMode = "street" | "satellite";
+export type HeatmapMetric = "median_psf" | "yoy_movement" | "listing_activity";
 
 export const STREET_TILE_URL = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
 export const STREET_ATTRIBUTION =
@@ -15,6 +16,18 @@ export const SATELLITE_TILE_URL =
   "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
 export const SATELLITE_ATTRIBUTION =
   "Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community";
+
+export interface HeatmapPoint {
+  locality_id: number;
+  locality_name: string;
+  latitude: number;
+  longitude: number;
+  intensity: number;
+  metric_value: number | null;
+  market_segment_band: string;
+  spatial_cluster_id: number | null;
+  is_synthetic: boolean;
+}
 
 interface LeafletMapProps {
   localities: LocalityItem[];
@@ -30,6 +43,26 @@ interface LeafletMapProps {
   }>;
   boundaryGeoJson?: GeoJSON.GeoJsonObject | null;
   focusCenter?: { lat: number; lon: number; zoom?: number; key: string | number } | null;
+  heatmapPoints?: HeatmapPoint[];
+  heatmapMetric?: HeatmapMetric;
+  showHeatmap?: boolean;
+  showClusters?: boolean;
+  showInfra?: boolean;
+  showBoundaries?: boolean;
+}
+
+function heatColor(intensity: number): string {
+  if (intensity >= 0.75) return "#f43f5e";
+  if (intensity >= 0.5) return "#f59e0b";
+  if (intensity >= 0.25) return "#14b8a6";
+  return "#38bdf8";
+}
+
+function clusterColor(clusterId: number | null): string {
+  if (clusterId === -1) return "#fb7185";
+  const palette = ["#a855f7", "#38bdf8", "#2dd4bf", "#facc15"];
+  if (clusterId === null) return "#64748b";
+  return palette[Math.abs(clusterId) % palette.length];
 }
 
 export const LeafletMap: React.FC<LeafletMapProps> = ({
@@ -39,6 +72,12 @@ export const LeafletMap: React.FC<LeafletMapProps> = ({
   infraProjects = [],
   boundaryGeoJson = null,
   focusCenter = null,
+  heatmapPoints = [],
+  heatmapMetric = "median_psf",
+  showHeatmap = false,
+  showClusters = false,
+  showInfra = true,
+  showBoundaries = true,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -160,14 +199,14 @@ export const LeafletMap: React.FC<LeafletMapProps> = ({
     }
   }, [mapMode]);
 
-  // Render locality markers, GeoJSON boundaries, and infrastructure buffers
+  // Render locality markers, heatmap, clusters, GeoJSON boundaries, and infrastructure buffers
   useEffect(() => {
     const map = mapRef.current;
     const lg = overlayGroupRef.current;
     if (!map || !lg) return;
     lg.clearLayers();
 
-    if (boundaryGeoJson) {
+    if (showBoundaries && boundaryGeoJson) {
       L.geoJSON(boundaryGeoJson, {
         style: {
           color: "#14b8a6",
@@ -178,41 +217,76 @@ export const LeafletMap: React.FC<LeafletMapProps> = ({
       }).addTo(lg);
     }
 
-    localities.forEach((loc) => {
-      if (loc.boundary_geojson) {
-        L.geoJSON(loc.boundary_geojson, {
-          style: {
-            color: loc.id === selectedId ? "#2dd4bf" : "#0ea5e9",
-            weight: loc.id === selectedId ? 2 : 1,
-            fillOpacity: loc.id === selectedId ? 0.16 : 0.06,
-          },
+    if (showBoundaries) {
+      localities.forEach((loc) => {
+        if (loc.boundary_geojson) {
+          L.geoJSON(loc.boundary_geojson, {
+            style: {
+              color: loc.id === selectedId ? "#2dd4bf" : "#0ea5e9",
+              weight: loc.id === selectedId ? 2 : 1,
+              fillOpacity: loc.id === selectedId ? 0.16 : 0.06,
+            },
+          }).addTo(lg);
+        }
+      });
+    }
+
+    if (showHeatmap && heatmapPoints.length > 0) {
+      heatmapPoints.forEach((hp) => {
+        if (hp.metric_value === null) return;
+        const c = heatColor(hp.intensity);
+        const radius = 1600 + hp.intensity * 1900;
+        L.circle([hp.latitude, hp.longitude], {
+          radius,
+          color: c,
+          weight: 0.5,
+          fillColor: c,
+          fillOpacity: 0.24 + hp.intensity * 0.24,
+          interactive: false,
         }).addTo(lg);
-      }
-    });
+      });
+    }
 
-    infraProjects.forEach((p) => {
-      if (p.latitude != null && p.longitude != null) {
-        L.circle([p.latitude, p.longitude], {
-          radius: (p.impact_radius_km || 3) * 1000,
-          color: "#38bdf8",
-          weight: 1.5,
-          fillColor: "#0ea5e9",
-          fillOpacity: 0.1,
-        })
-          .bindPopup(`<strong>${p.name}</strong><br/>Status: ${p.status}<br/>Buffer: ${p.impact_radius_km} km`)
-          .addTo(lg);
+    if (showClusters && heatmapPoints.length > 0) {
+      heatmapPoints.forEach((hp) => {
+        if (hp.spatial_cluster_id === null) return;
+        const c = clusterColor(hp.spatial_cluster_id);
+        L.circle([hp.latitude, hp.longitude], {
+          radius: 1350,
+          color: c,
+          weight: 2,
+          dashArray: hp.spatial_cluster_id === -1 ? "4 4" : undefined,
+          fillOpacity: 0.04,
+          interactive: false,
+        }).addTo(lg);
+      });
+    }
 
-        L.circleMarker([p.latitude, p.longitude], {
-          radius: 5,
-          color: "#0f172a",
-          weight: 1.5,
-          fillColor: "#38bdf8",
-          fillOpacity: 0.95,
-        })
-          .bindPopup(`<strong>${p.name}</strong><br/>Status: ${p.status}`)
-          .addTo(lg);
-      }
-    });
+    if (showInfra) {
+      infraProjects.forEach((p) => {
+        if (p.latitude != null && p.longitude != null) {
+          L.circle([p.latitude, p.longitude], {
+            radius: (p.impact_radius_km || 3) * 1000,
+            color: "#38bdf8",
+            weight: 1.5,
+            fillColor: "#0ea5e9",
+            fillOpacity: 0.1,
+          })
+            .bindPopup(`<strong>${p.name}</strong><br/>Status: ${p.status}<br/>Buffer: ${p.impact_radius_km} km`)
+            .addTo(lg);
+
+          L.circleMarker([p.latitude, p.longitude], {
+            radius: 5,
+            color: "#0f172a",
+            weight: 1.5,
+            fillColor: "#38bdf8",
+            fillOpacity: 0.95,
+          })
+            .bindPopup(`<strong>${p.name}</strong><br/>Status: ${p.status}`)
+            .addTo(lg);
+        }
+      });
+    }
 
     localities.forEach((loc) => {
       const isSelected = loc.id === selectedId;
@@ -244,7 +318,17 @@ export const LeafletMap: React.FC<LeafletMapProps> = ({
         map.setView([loc.latitude, loc.longitude], Math.max(map.getZoom(), 11), { animate: true });
       }
     });
-  }, [localities, selectedId, infraProjects, boundaryGeoJson]);
+  }, [
+    localities,
+    selectedId,
+    infraProjects,
+    boundaryGeoJson,
+    heatmapPoints,
+    showHeatmap,
+    showClusters,
+    showInfra,
+    showBoundaries,
+  ]);
 
   // Move map to newly selected city without recreating the map or active tile layer
   useEffect(() => {
@@ -294,6 +378,34 @@ export const LeafletMap: React.FC<LeafletMapProps> = ({
           SATELLITE
         </button>
       </div>
+
+      {/* Heatmap & Spatial Overlay Legend */}
+      {(showHeatmap || showClusters) && (
+        <div className="absolute bottom-3 left-3 z-[1000] px-2.5 py-1.5 rounded-md bg-navy-900/95 backdrop-blur border border-slate-700 text-[10px] text-slate-200 flex flex-wrap items-center gap-2.5 shadow-lg">
+          {showHeatmap && (
+            <div className="flex items-center gap-1.5">
+              <span className="font-semibold text-slate-300">
+                {heatmapMetric === "median_psf"
+                  ? "Heat (₹/sqft):"
+                  : heatmapMetric === "yoy_movement"
+                  ? "Heat (YoY %):"
+                  : "Heat (Activity):"}
+              </span>
+              <span className="inline-block w-2.5 h-2.5 rounded-full bg-sky-400" /> Low
+              <span className="inline-block w-2.5 h-2.5 rounded-full bg-teal-400" /> Mid
+              <span className="inline-block w-2.5 h-2.5 rounded-full bg-amber-400" /> Warm
+              <span className="inline-block w-2.5 h-2.5 rounded-full bg-rose-500" /> High
+            </div>
+          )}
+          {showClusters && (
+            <div className="flex items-center gap-1.5">
+              <span className="font-semibold text-slate-300">DBSCAN:</span>
+              <span className="inline-block w-2.5 h-2.5 rounded-full border border-purple-400" /> Cluster
+              <span className="inline-block w-2.5 h-2.5 rounded-full border border-dashed border-rose-400" /> Outlier
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Graceful Tile Error Banner */}
       {tileError && (

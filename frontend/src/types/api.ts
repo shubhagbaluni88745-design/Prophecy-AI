@@ -3,6 +3,7 @@ export type NavModule =
   | "market"
   | "forecasting"
   | "valuation"
+  | "investment"
   | "explorer"
   | "compare"
   | "surveillance"

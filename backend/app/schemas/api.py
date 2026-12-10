@@ -77,3 +77,79 @@ class AgentQueryRequest(BaseModel):
 
 class AnomalyStatusUpdate(BaseModel):
     status: str = Field(..., pattern="^(open|reviewed|dismissed)$")
+
+
+class InvestmentScenarioInput(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    monthly_rent_inr: Optional[float] = Field(default=None, ge=0.0, le=50_000_000.0)
+    vacancy_rate_pct: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    annual_interest_rate_pct: Optional[float] = Field(default=None, ge=0.0, le=40.0)
+    monthly_maintenance_inr: Optional[float] = Field(default=None, ge=0.0, le=5_000_000.0)
+
+
+class InvestmentAnalysisRequest(BaseModel):
+    city_id: int = Field(..., ge=1)
+    locality_id: Optional[int] = Field(default=None, ge=1)
+    property_segment: str = Field(default="residential", pattern="^(residential|commercial)$")
+    property_type: str = Field(
+        default="apartment",
+        pattern="^(apartment|builder_floor|independent_house|villa|plot)$",
+    )
+    built_up_area_sqft: Optional[float] = Field(default=None, gt=100, le=50000)
+
+    # Acquisition pricing
+    purchase_price_source: str = Field(default="user_input", pattern="^(user_input|valuation_estimate)$")
+    purchase_price_inr: Optional[float] = Field(default=None, gt=0.0, le=10_000_000_000.0)
+
+    # Optional property parameters used only when purchase_price_source == 'valuation_estimate'
+    bedrooms: Optional[int] = Field(default=3, ge=0, le=12)
+    bathrooms: Optional[int] = Field(default=2, ge=0, le=12)
+    property_age_years: float = Field(default=2.0, ge=0.0, le=100.0)
+    floor_number: int = Field(default=3, ge=0, le=120)
+    total_floors: int = Field(default=12, ge=1, le=120)
+    parking_available: bool = True
+    condition: str = Field(default="good", pattern="^(new|good|resale_fair)$")
+
+    # Acquisition transaction costs (optional user assumptions; omitted => excluded & disclosed)
+    registration_stamp_duty_inr: Optional[float] = Field(default=None, ge=0.0, le=1_000_000_000.0)
+    brokerage_inr: Optional[float] = Field(default=None, ge=0.0, le=1_000_000_000.0)
+    furnishing_inr: Optional[float] = Field(default=None, ge=0.0, le=1_000_000_000.0)
+    other_acquisition_costs_inr: Optional[float] = Field(default=None, ge=0.0, le=1_000_000_000.0)
+
+    # Rental & operating expenses (user assumptions; omitted rent => insufficient_inputs)
+    expected_monthly_rent_inr: Optional[float] = Field(default=None, ge=0.0, le=50_000_000.0)
+    vacancy_rate_pct: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    monthly_maintenance_inr: Optional[float] = Field(default=None, ge=0.0, le=5_000_000.0)
+    annual_property_tax_inr: Optional[float] = Field(default=None, ge=0.0, le=50_000_000.0)
+    annual_insurance_and_repairs_inr: Optional[float] = Field(default=None, ge=0.0, le=50_000_000.0)
+    other_annual_operating_costs_inr: Optional[float] = Field(default=None, ge=0.0, le=50_000_000.0)
+
+    # Optional financing inputs (user assumptions)
+    use_financing: bool = False
+    down_payment_inr: Optional[float] = Field(default=None, ge=0.0, le=10_000_000_000.0)
+    loan_amount_inr: Optional[float] = Field(default=None, ge=0.0, le=10_000_000_000.0)
+    annual_interest_rate_pct: Optional[float] = Field(default=None, ge=0.0, le=40.0)
+    loan_tenure_years: Optional[int] = Field(default=None, ge=1, le=40)
+
+    # Optional user-defined hypothetical scenarios (up to 3)
+    custom_scenarios: List[InvestmentScenarioInput] = Field(default_factory=list, max_length=3)
+
+    @field_validator("floor_number")
+    @classmethod
+    def check_floor(cls, v, info):
+        total = info.data.get("total_floors")
+        if total is not None and v > total:
+            raise ValueError("floor_number cannot exceed total_floors")
+        return v
+
+    @model_validator(mode="after")
+    def check_purchase_or_valuation(self):
+        if self.purchase_price_source == "user_input" and (
+            self.purchase_price_inr is None or self.purchase_price_inr <= 0
+        ):
+            raise ValueError("purchase_price_inr must be provided (> 0) when purchase_price_source is 'user_input'.")
+        if self.purchase_price_source == "valuation_estimate" and (
+            self.built_up_area_sqft is None or self.built_up_area_sqft <= 100
+        ):
+            raise ValueError("built_up_area_sqft (> 100) is required when using platform valuation estimate.")
+        return self

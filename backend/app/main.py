@@ -14,6 +14,7 @@ from backend.app.api.v1.routes import (
     agent,
     alerts,
     auth,
+    investment,
     localities,
     market,
     news_infra,
@@ -103,6 +104,7 @@ api_prefix = settings.API_V1_PREFIX
 app.include_router(auth.router, prefix=api_prefix)
 app.include_router(market.router, prefix=api_prefix)
 app.include_router(property_route.router, prefix=api_prefix)
+app.include_router(investment.router, prefix=api_prefix)
 app.include_router(localities.router, prefix=api_prefix)
 app.include_router(surveillance.router, prefix=api_prefix)
 app.include_router(news_infra.router, prefix=api_prefix)

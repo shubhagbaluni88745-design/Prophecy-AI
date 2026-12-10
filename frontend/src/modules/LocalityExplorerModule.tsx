@@ -9,11 +9,11 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { ArrowLeftRight, Info, RotateCcw, Search, Train } from "lucide-react";
+import { ArrowLeftRight, Compass, Info, Landmark, Layers, RotateCcw, Search, ShieldAlert, Train } from "lucide-react";
 import { apiFetch, formatINR, formatPSF } from "../api/client";
 import { AvailabilityBadge, Badge, OriginBadge } from "../components/Badge";
 import { CitySelector } from "../components/CitySelector";
-import { LeafletMap } from "../components/LeafletMap";
+import { HeatmapMetric, HeatmapPoint, LeafletMap } from "../components/LeafletMap";
 import { CityItem, GeoHierarchy, LocalityItem } from "../types/api";
 
 interface LocalityDetailResponse {
@@ -42,6 +42,8 @@ interface LocalityDetailResponse {
     name: string;
     slug: string;
     connection_status: string;
+    verification_status?: string;
+    source_attribution?: string;
     license_notes: string;
   }>;
   historical_trend: Array<{
@@ -94,12 +96,70 @@ interface InfraItem {
   status: string;
 }
 
+interface GeospatialAnalysisResponse {
+  metric: HeatmapMetric;
+  anchor_locality: {
+    id: number;
+    name: string;
+    latitude: number | null;
+    longitude: number | null;
+  } | null;
+  heatmap_points: HeatmapPoint[];
+  clustering: {
+    status: "computed" | "insufficient_points";
+    algorithm: string;
+    summary: Record<string, number>;
+  };
+  infrastructure_proximity: Array<{
+    id: number;
+    name: string;
+    category: string;
+    status: string;
+    corridor_or_line: string | null;
+    expected_completion_year: number | null;
+    impact_radius_km: number;
+    distance_km: number | null;
+    within_impact_radius: boolean;
+    verification_status: string;
+    source_url: string;
+    retrieved_at: string | null;
+  }>;
+  neighbouring_localities: Array<{
+    locality_id: number;
+    locality_name: string;
+    city_name: string;
+    distance_km: number;
+    asking_psf_inr: number | null;
+    registered_psf_inr: number | null;
+    price_gap_inr: number | null;
+    price_gap_pct: number | null;
+    is_synthetic: boolean;
+  }>;
+  provenance: {
+    boundary_polygons_available: number;
+    boundary_status: string;
+    amenities_status: string;
+    latest_observation_period: string | null;
+    latest_collection_timestamp: string | null;
+    sources: Array<{
+      name: string;
+      slug: string;
+      connection_status: string;
+      verification_status: string;
+      source_attribution: string;
+      last_success_at: string | null;
+    }>;
+    limitations: string[];
+  };
+}
+
 export const LocalityExplorerModule: React.FC<{
   geo?: GeoHierarchy | null;
   compareIds?: number[];
   onToggleCompare?: (id: number) => void;
   onOpenCompare?: () => void;
-}> = ({ geo = null, compareIds = [], onToggleCompare, onOpenCompare }) => {
+  onOpenInvestment?: (cityId: number | null, localityId: number | null) => void;
+}> = ({ geo = null, compareIds = [], onToggleCompare, onOpenCompare, onOpenInvestment }) => {
   const [cities, setCities] = useState<CityItem[]>(geo?.cities || []);
   const [selectedCityId, setSelectedCityId] = useState<number | null>(null);
   const [focusCenter, setFocusCenter] = useState<{
@@ -122,6 +182,16 @@ export const LocalityExplorerModule: React.FC<{
   const [detail, setDetail] = useState<LocalityDetailResponse | null>(null);
   const [infra, setInfra] = useState<InfraItem[]>([]);
   const [loadingList, setLoadingList] = useState(false);
+
+  // Phase 3 Geospatial overlays & analytics state
+  const [heatmapMetric, setHeatmapMetric] = useState<HeatmapMetric>("median_psf");
+  const [showHeatmap, setShowHeatmap] = useState<boolean>(true);
+  const [showClusters, setShowClusters] = useState<boolean>(false);
+  const [showInfra, setShowInfra] = useState<boolean>(true);
+  const [showBoundaries, setShowBoundaries] = useState<boolean>(true);
+  const [geoAnalysis, setGeoAnalysis] = useState<GeospatialAnalysisResponse | null>(null);
+  const [geoLoading, setGeoLoading] = useState<boolean>(false);
+  const [geoError, setGeoError] = useState<string | null>(null);
 
   const cardRefs = useRef<Record<number, HTMLDivElement | null>>({});
 
@@ -187,6 +257,41 @@ export const LocalityExplorerModule: React.FC<{
         .catch(() => setDetail(null));
     }
   }, [selectedId]);
+
+  // Fetch Phase 3 geospatial heatmap, DBSCAN clusters, infra proximity & neighbour comparisons
+  useEffect(() => {
+    let active = true;
+    const params = new URLSearchParams();
+    if (selectedCityId) params.set("city_id", String(selectedCityId));
+    if (selectedId) params.set("selected_locality_id", String(selectedId));
+    if (category) params.set("property_category", category);
+    if (segment) params.set("property_segment", segment);
+    params.set("metric", heatmapMetric);
+
+    setGeoLoading(true);
+    setGeoError(null);
+    apiFetch<GeospatialAnalysisResponse>(`/localities/geospatial/analysis?${params.toString()}`)
+      .then((res) => {
+        if (!active) return;
+        if (res && Array.isArray(res.heatmap_points)) {
+          setGeoAnalysis(res);
+        } else {
+          setGeoAnalysis(null);
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setGeoError(err instanceof Error ? err.message : "Failed to load geospatial analysis.");
+        setGeoAnalysis(null);
+      })
+      .finally(() => {
+        if (active) setGeoLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [selectedCityId, selectedId, category, segment, heatmapMetric]);
 
   const handleSelectCity = (city: CityItem | null) => {
     if (city) {
@@ -355,6 +460,108 @@ export const LocalityExplorerModule: React.FC<{
         </div>
       )}
 
+      {/* Phase 3 Geospatial Overlay Controls */}
+      <div className="bg-navy-900 border border-slate-800 rounded-lg px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-slate-300 font-medium flex items-center gap-1.5 mr-1">
+            <Layers className="w-3.5 h-3.5 text-teal-400" /> Map Overlays
+          </span>
+          <select
+            aria-label="Heatmap metric"
+            value={heatmapMetric}
+            onChange={(e) => setHeatmapMetric(e.target.value as HeatmapMetric)}
+            className="bg-navy-950 border border-slate-700 rounded px-2 py-1 text-slate-100"
+          >
+            <option value="median_psf">Heatmap: Asking Price (₹/sqft)</option>
+            <option value="yoy_movement">Heatmap: YoY Movement (%)</option>
+            <option value="listing_activity">Heatmap: Listing & Txn Activity</option>
+          </select>
+
+          <button
+            type="button"
+            aria-pressed={showHeatmap}
+            onClick={() => setShowHeatmap((v) => !v)}
+            className={`px-2.5 py-1 rounded border font-medium transition ${
+              showHeatmap
+                ? "bg-teal-500/20 border-teal-500/60 text-teal-200"
+                : "bg-navy-950 border-slate-700 text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            Heatmap
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={showClusters}
+            onClick={() => setShowClusters((v) => !v)}
+            className={`px-2.5 py-1 rounded border font-medium transition ${
+              showClusters
+                ? "bg-sky-500/20 border-sky-500/60 text-sky-200"
+                : "bg-navy-950 border-slate-700 text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            DBSCAN Clusters
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={showInfra}
+            onClick={() => setShowInfra((v) => !v)}
+            className={`px-2.5 py-1 rounded border font-medium transition ${
+              showInfra
+                ? "bg-sky-500/20 border-sky-500/60 text-sky-200"
+                : "bg-navy-950 border-slate-700 text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            Infrastructure
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={showBoundaries}
+            onClick={() => setShowBoundaries((v) => !v)}
+            className={`px-2.5 py-1 rounded border font-medium transition ${
+              showBoundaries
+                ? "bg-amber-500/20 border-amber-500/60 text-amber-200"
+                : "bg-navy-950 border-slate-700 text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            Boundaries
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+          {geoLoading && <span className="text-teal-400">Analysing spatial layers...</span>}
+          {geoAnalysis && (
+            <>
+              <span>
+                {geoAnalysis.heatmap_points.length} spatial nodes
+              </span>
+              <span>•</span>
+              <span>
+                {geoAnalysis.clustering.status === "computed"
+                  ? `DBSCAN: ${Object.keys(geoAnalysis.clustering.summary).filter((k) => k !== "spatial_outlier").length} cluster(s)`
+                  : "DBSCAN: insufficient points"}
+              </span>
+              <span>•</span>
+              <span className="text-amber-300/90">
+                GeoJSON polygons: {geoAnalysis.provenance.boundary_polygons_available}
+              </span>
+            </>
+          )}
+        </div>
+      </div>
+
+      {geoError && (
+        <div
+          role="alert"
+          className="p-3 rounded-lg bg-rose-950/60 border border-rose-500/50 text-xs text-rose-200 flex items-center gap-2"
+        >
+          <ShieldAlert className="w-4 h-4 shrink-0 text-rose-400" />
+          <span>Geospatial analysis unavailable: {geoError}</span>
+        </div>
+      )}
+
       {/* Map + Synchronized Locality Cards */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <div className="lg:col-span-8">
@@ -365,6 +572,12 @@ export const LocalityExplorerModule: React.FC<{
             infraProjects={infra}
             boundaryGeoJson={selectedCity?.boundary_geojson || null}
             focusCenter={focusCenter}
+            heatmapPoints={geoAnalysis?.heatmap_points || []}
+            heatmapMetric={heatmapMetric}
+            showHeatmap={showHeatmap}
+            showClusters={showClusters}
+            showInfra={showInfra}
+            showBoundaries={showBoundaries}
           />
         </div>
 
@@ -467,12 +680,23 @@ export const LocalityExplorerModule: React.FC<{
                   </span>
                 </div>
               </div>
-              <div className="text-[11px] text-slate-400 text-right">
-                <div>Data Freshness</div>
-                <div className="font-mono text-slate-200">
-                  {detail.locality.latest_collection_timestamp
-                    ? new Date(detail.locality.latest_collection_timestamp).toLocaleString()
-                    : "Unavailable"}
+              <div className="flex items-center gap-3">
+                {onOpenInvestment && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenInvestment(detail.locality.city_id, detail.locality.id)}
+                    className="px-2.5 py-1 rounded bg-teal-600/20 border border-teal-500/40 hover:bg-teal-600/30 text-[11px] font-medium text-teal-200 flex items-center gap-1"
+                  >
+                    <Landmark className="w-3 h-3" /> Analyze Yield
+                  </button>
+                )}
+                <div className="text-[11px] text-slate-400 text-right">
+                  <div>Data Freshness</div>
+                  <div className="font-mono text-slate-200">
+                    {detail.locality.latest_collection_timestamp
+                      ? new Date(detail.locality.latest_collection_timestamp).toLocaleString()
+                      : "Unavailable"}
+                  </div>
                 </div>
               </div>
             </div>
@@ -579,7 +803,8 @@ export const LocalityExplorerModule: React.FC<{
                 ) : (
                   detail.sources.map((s) => (
                     <div key={s.slug} className="text-[11px] text-slate-400">
-                      • <span className="text-slate-200">{s.name}</span> ({s.connection_status})
+                      • <span className="text-slate-200">{s.name}</span> ({s.connection_status}
+                      {s.verification_status ? ` • ${s.verification_status}` : ""})
                     </div>
                   ))
                 )}
@@ -625,6 +850,193 @@ export const LocalityExplorerModule: React.FC<{
                     </div>
                   </div>
                 ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Phase 3 Geospatial Proximity, Neighbour Comparison & Spatial Provenance */}
+      {geoAnalysis && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 text-xs">
+          {/* Verified Infrastructure Proximity */}
+          <div className="lg:col-span-4 bg-navy-900 border border-slate-800 rounded-lg p-4 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-1.5">
+                <Train className="w-4 h-4 text-sky-400" /> Infrastructure Proximity
+              </h3>
+              <span className="text-[11px] text-slate-400">
+                {geoAnalysis.anchor_locality
+                  ? `From ${geoAnalysis.anchor_locality.name}`
+                  : "Select locality for km distance"}
+              </span>
+            </div>
+
+            {geoAnalysis.infrastructure_proximity.length === 0 ? (
+              <div className="text-slate-400 p-2.5 rounded bg-navy-950 border border-slate-800">
+                No verified infrastructure coordinates recorded for this city scope.
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                {geoAnalysis.infrastructure_proximity.map((p) => (
+                  <div key={p.id} className="p-2.5 rounded bg-navy-950/70 border border-slate-800 space-y-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="font-medium text-slate-200">{p.name}</div>
+                      {p.distance_km != null ? (
+                        <span
+                          className={`font-mono px-1.5 py-0.5 rounded text-[11px] shrink-0 ${
+                            p.within_impact_radius
+                              ? "bg-teal-500/20 text-teal-300 border border-teal-500/40"
+                              : "bg-slate-800 text-slate-300"
+                          }`}
+                        >
+                          {p.distance_km} km
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-slate-500 shrink-0">Dist. N/A</span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      {p.status} • Target {p.expected_completion_year || "TBD"} • Radius {p.impact_radius_km} km •{" "}
+                      <span className="text-slate-300">{p.verification_status}</span>
+                    </div>
+                    <div className="flex items-center justify-between text-[10px] text-slate-500">
+                      <span>
+                        Retrieved {p.retrieved_at ? p.retrieved_at.slice(0, 10) : "Unknown"}
+                      </span>
+                      {p.source_url && (
+                        <a
+                          href={p.source_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-teal-400 hover:underline"
+                        >
+                          Official Source ↗
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Neighbouring Locality Comparison */}
+          <div className="lg:col-span-4 bg-navy-900 border border-slate-800 rounded-lg p-4 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-1.5">
+                <Compass className="w-4 h-4 text-teal-400" /> Neighbours (≤ 15 km)
+              </h3>
+              <span className="text-[11px] text-slate-400">Haversine radius</span>
+            </div>
+
+            {!geoAnalysis.anchor_locality ? (
+              <div className="text-slate-400 p-2.5 rounded bg-navy-950 border border-slate-800">
+                Click any locality on the map or list to inspect nearby localities within 15 km and compare price spreads.
+              </div>
+            ) : geoAnalysis.neighbouring_localities.length === 0 ? (
+              <div className="text-slate-400 p-2.5 rounded bg-navy-950 border border-slate-800">
+                No neighbouring tracked localities with verified coordinates within 15 km of {geoAnalysis.anchor_locality.name}.
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                {geoAnalysis.neighbouring_localities.map((n) => (
+                  <div key={n.locality_id} className="p-2.5 rounded bg-navy-950/70 border border-slate-800 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedId(n.locality_id)}
+                        className="font-medium text-slate-200 hover:text-teal-300 text-left truncate"
+                      >
+                        {n.locality_name}
+                      </button>
+                      <span className="font-mono text-[11px] text-slate-400 shrink-0">{n.distance_km} km</span>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-mono text-teal-300">
+                        {formatPSF(n.asking_psf_inr)}
+                        {n.price_gap_pct != null && (
+                          <span className={n.price_gap_pct >= 0 ? "text-amber-300 ml-1.5" : "text-emerald-300 ml-1.5"}>
+                            ({n.price_gap_pct >= 0 ? "+" : ""}
+                            {n.price_gap_pct}%)
+                          </span>
+                        )}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <OriginBadge origin={n.is_synthetic ? "synthetic_demo" : "verified"} isSynthetic={n.is_synthetic} />
+                        {onToggleCompare && (
+                          <button
+                            type="button"
+                            onClick={() => onToggleCompare(n.locality_id)}
+                            disabled={!compareIds.includes(n.locality_id) && compareIds.length >= 3}
+                            className="px-1.5 py-0.5 rounded bg-navy-900 border border-slate-700 text-[10px] text-slate-300 hover:border-teal-500/60 disabled:opacity-40"
+                          >
+                            {compareIds.includes(n.locality_id) ? "Comparing ✓" : "+ Compare"}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Spatial Clustering, Boundaries & Provenance */}
+          <div className="lg:col-span-4 bg-navy-900 border border-slate-800 rounded-lg p-4 space-y-2.5">
+            <h3 className="text-sm font-semibold text-slate-100">Spatial Segmentation & Provenance</h3>
+
+            <div className="p-2.5 rounded bg-navy-950 border border-slate-800 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-slate-400">Clustering Method</span>
+                <span className="font-mono text-slate-200">{geoAnalysis.clustering.algorithm}</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {Object.keys(geoAnalysis.clustering.summary).length === 0 ? (
+                  <span className="text-[11px] text-slate-500">
+                    Insufficient coordinate + price points (&lt; 5) for DBSCAN clusters.
+                  </span>
+                ) : (
+                  Object.entries(geoAnalysis.clustering.summary).map(([label, count]) => {
+                    const pretty =
+                      label === "spatial_outlier"
+                        ? "Outlier"
+                        : label.replace("_", " ").replace(/\b\w/g, (c) => c.toUpperCase());
+                    return <Badge key={label} label={`${pretty}: ${count}`} tone={label === "spatial_outlier" ? "slate" : "sky"} />;
+                  })
+                )}
+              </div>
+            </div>
+
+            <div className="p-2.5 rounded bg-navy-950 border border-slate-800 space-y-1 text-[11px]">
+              <div className="text-slate-300 font-medium">Coverage & Non-Fabrication Disclosures</div>
+              <div className="text-slate-400">
+                Obs. Period:{" "}
+                <span className="font-mono text-slate-200">
+                  {geoAnalysis.provenance.latest_observation_period || "Unavailable"}
+                </span>{" "}
+                • Collected:{" "}
+                <span className="font-mono text-slate-200">
+                  {geoAnalysis.provenance.latest_collection_timestamp
+                    ? geoAnalysis.provenance.latest_collection_timestamp.slice(0, 10)
+                    : "Unavailable"}
+                </span>
+              </div>
+              <div className="text-amber-300/90">
+                •{" "}
+                {geoAnalysis.provenance.boundary_status === "point_coordinates_only_no_polygons_ingested"
+                  ? "Boundaries: Verified point coordinates only (0 GeoJSON polygons ingested)."
+                  : geoAnalysis.provenance.boundary_status}
+              </div>
+              <div className="text-slate-400">
+                •{" "}
+                {geoAnalysis.provenance.amenities_status === "verified_infrastructure_corridors_only_no_unverified_pois"
+                  ? "Amenities: Verified infrastructure corridors only (no unverified third-party POIs)."
+                  : geoAnalysis.provenance.amenities_status}
+              </div>
+              {geoAnalysis.provenance.limitations.length > 0 && (
+                <div className="text-slate-500 pt-1 border-t border-slate-800/80">
+                  {geoAnalysis.provenance.limitations[0]}
+                </div>
               )}
             </div>
           </div>
