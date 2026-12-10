@@ -1,5 +1,5 @@
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class UserRegisterRequest(BaseModel):
@@ -22,18 +22,19 @@ class TokenResponse(BaseModel):
 
 class PropertyValuationRequest(BaseModel):
     state_id: Optional[int] = None
-    city_id: Optional[int] = None
-    locality_id: int = Field(..., ge=1)
-    property_type: str = Field(default="apartment")
+    city_id: Optional[int] = Field(default=None, ge=1)
+    locality_id: Optional[int] = Field(default=None, ge=1)
+    property_segment: str = Field(default="residential", pattern="^(residential|commercial)$")
+    property_type: str = Field(default="apartment", pattern="^(apartment|builder_floor|independent_house|villa|plot)$")
     built_up_area_sqft: float = Field(..., gt=150, le=50000)
     carpet_area_sqft: Optional[float] = Field(default=None, gt=100, le=50000)
-    bedrooms: int = Field(..., ge=1, le=12)
-    bathrooms: int = Field(..., ge=1, le=12)
+    bedrooms: Optional[int] = Field(default=3, ge=0, le=12)
+    bathrooms: Optional[int] = Field(default=2, ge=0, le=12)
     property_age_years: float = Field(default=2.0, ge=0.0, le=100.0)
     floor_number: int = Field(default=3, ge=0, le=120)
     total_floors: int = Field(default=12, ge=1, le=120)
     parking_available: bool = True
-    condition: str = Field(default="good")
+    condition: str = Field(default="good", pattern="^(new|good|resale_fair)$")
     amenities: Dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("carpet_area_sqft")
@@ -51,6 +52,12 @@ class PropertyValuationRequest(BaseModel):
         if total is not None and v > total:
             raise ValueError("floor_number cannot exceed total_floors")
         return v
+
+    @model_validator(mode="after")
+    def check_geography_present(self):
+        if self.city_id is None and self.locality_id is None:
+            raise ValueError("Either city_id or locality_id must be provided.")
+        return self
 
 
 class AlertCreateRequest(BaseModel):

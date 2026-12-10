@@ -7,3 +7,12 @@ if (typeof SVGElement !== "undefined" && !("createSVGRect" in SVGElement.prototy
     configurable: true,
   });
 }
+
+// Polyfill ResizeObserver in JSDOM for Recharts ResponsiveContainer
+if (typeof globalThis.ResizeObserver === "undefined") {
+  globalThis.ResizeObserver = class ResizeObserver {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}

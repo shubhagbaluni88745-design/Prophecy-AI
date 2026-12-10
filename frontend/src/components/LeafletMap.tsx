@@ -29,6 +29,7 @@ interface LeafletMapProps {
     status: string;
   }>;
   boundaryGeoJson?: GeoJSON.GeoJsonObject | null;
+  focusCenter?: { lat: number; lon: number; zoom?: number; key: string | number } | null;
 }
 
 export const LeafletMap: React.FC<LeafletMapProps> = ({
@@ -37,6 +38,7 @@ export const LeafletMap: React.FC<LeafletMapProps> = ({
   onSelect,
   infraProjects = [],
   boundaryGeoJson = null,
+  focusCenter = null,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -45,6 +47,7 @@ export const LeafletMap: React.FC<LeafletMapProps> = ({
   const satelliteLayerRef = useRef<L.TileLayer | null>(null);
   const activeModeRef = useRef<MapMode>("street");
   const lastCenteredIdRef = useRef<number | null>(null);
+  const lastFocusKeyRef = useRef<string | number | null>(null);
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
 
@@ -175,6 +178,18 @@ export const LeafletMap: React.FC<LeafletMapProps> = ({
       }).addTo(lg);
     }
 
+    localities.forEach((loc) => {
+      if (loc.boundary_geojson) {
+        L.geoJSON(loc.boundary_geojson, {
+          style: {
+            color: loc.id === selectedId ? "#2dd4bf" : "#0ea5e9",
+            weight: loc.id === selectedId ? 2 : 1,
+            fillOpacity: loc.id === selectedId ? 0.16 : 0.06,
+          },
+        }).addTo(lg);
+      }
+    });
+
     infraProjects.forEach((p) => {
       if (p.latitude != null && p.longitude != null) {
         L.circle([p.latitude, p.longitude], {
@@ -230,6 +245,16 @@ export const LeafletMap: React.FC<LeafletMapProps> = ({
       }
     });
   }, [localities, selectedId, infraProjects, boundaryGeoJson]);
+
+  // Move map to newly selected city without recreating the map or active tile layer
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !focusCenter) return;
+    if (lastFocusKeyRef.current === focusCenter.key) return;
+    lastFocusKeyRef.current = focusCenter.key;
+    lastCenteredIdRef.current = null;
+    map.setView([focusCenter.lat, focusCenter.lon], focusCenter.zoom ?? 11, { animate: true });
+  }, [focusCenter]);
 
   return (
     <div className="relative w-full h-[380px] rounded-lg border border-slate-800 overflow-hidden bg-navy-950">

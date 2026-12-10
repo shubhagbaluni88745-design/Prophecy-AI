@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from xgboost import XGBRegressor
 
 from backend.app.core.config import get_settings
-from backend.app.db.models import Locality, ModelEvaluation, ModelRegistry, PropertyListing
+from backend.app.db.models import City, Locality, ModelEvaluation, ModelRegistry, PropertyListing
 from ml_engine.features.property_features import VALUATION_FEATURE_COLUMNS, build_valuation_dataframe
 
 try:
@@ -32,12 +32,16 @@ except Exception:
     HAS_LIGHTGBM = False
 
 
+MIN_CITY_TRAIN_ROWS = 30
+MIN_TYPE_TRAIN_ROWS = 20
+
+
 def _compute_metrics(y_true: np.ndarray, y_pred: np.ndarray, q_low: float, q_high: float) -> Dict[str, float]:
     mae = float(mean_absolute_error(y_true, y_pred))
     rmse = float(root_mean_squared_error(y_true, y_pred))
     mape = float(mean_absolute_percentage_error(y_true, y_pred) * 100.0)
     wape = float(np.sum(np.abs(y_true - y_pred)) / max(1e-6, np.sum(np.abs(y_true))) * 100.0)
-    r2 = float(r2_score(y_true, y_pred))
+    r2 = float(r2_score(y_true, y_pred)) if len(y_true) >= 2 else 0.0
     lower = y_pred + q_low
     upper = y_pred + q_high
     coverage = float(np.mean((y_true >= lower) & (y_true <= upper)))
@@ -51,6 +55,30 @@ def _compute_metrics(y_true: np.ndarray, y_pred: np.ndarray, q_low: float, q_hig
     }
 
 
+def _group_holdout_metrics(
+    keys: List[str],
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    q_low: float,
+    q_high: float,
+    min_samples: int = 5,
+) -> Dict[str, Dict[str, Any]]:
+    grouped: Dict[str, List[int]] = {}
+    for idx, k in enumerate(keys):
+        grouped.setdefault(k, []).append(idx)
+
+    out: Dict[str, Dict[str, Any]] = {}
+    for k, indices in grouped.items():
+        if len(indices) < min_samples:
+            continue
+        yt = y_true[indices]
+        yp = y_pred[indices]
+        m = _compute_metrics(yt, yp, q_low, q_high)
+        m["sample_count"] = len(indices)
+        out[k] = m
+    return out
+
+
 def train_valuation_models(db: Session) -> Dict[str, Any]:
     """
     Trains Engine A (Property Valuation) models on chronologically ordered PropertyListings:
@@ -58,6 +86,7 @@ def train_valuation_models(db: Session) -> Dict[str, Any]:
       2. Random Forest
       3. XGBoost
       4. CatBoost (or LightGBM fallback when CatBoost wheel is unavailable)
+    Computes chronological holdout metrics overall, per city, and per property type/segment.
     Logs experiments to MLflow and registers candidate & validated models without
     auto-promoting unvalidated models.
     """
@@ -65,8 +94,10 @@ def train_valuation_models(db: Session) -> Dict[str, Any]:
     artifacts_dir = Path(settings.MODEL_ARTIFACTS_DIR)
     artifacts_dir.mkdir(parents=True, exist_ok=True)
 
-    listings = (
-        db.query(PropertyListing)
+    rows = (
+        db.query(PropertyListing, Locality, City)
+        .join(Locality, PropertyListing.locality_id == Locality.id)
+        .join(City, Locality.city_id == City.id)
         .filter(
             PropertyListing.validation_status == "validated",
             PropertyListing.is_duplicate.is_(False),
@@ -75,12 +106,34 @@ def train_valuation_models(db: Session) -> Dict[str, Any]:
         .all()
     )
 
-    if len(listings) < 50:
-        raise RuntimeError(f"Insufficient validated listings ({len(listings)}) to train valuation engine.")
+    if len(rows) < 50:
+        raise RuntimeError(f"Insufficient validated listings ({len(rows)}) to train valuation engine.")
 
-    split_idx = int(len(listings) * 0.80)
-    train_rows = listings[:split_idx]
-    test_rows = listings[split_idx:]
+    split_idx = int(len(rows) * 0.80)
+    train_tuples = rows[:split_idx]
+    test_tuples = rows[split_idx:]
+
+    train_rows = [r[0] for r in train_tuples]
+    test_rows = [r[0] for r in test_tuples]
+
+    # Track modeled cities, property types, segments, sources, and observation dates strictly from train split
+    city_train_counts: Dict[int, int] = {}
+    type_train_counts: Dict[str, int] = {}
+    seg_train_counts: Dict[str, int] = {}
+    source_ids = set()
+
+    for lst, loc, _city in train_tuples:
+        city_train_counts[loc.city_id] = city_train_counts.get(loc.city_id, 0) + 1
+        type_train_counts[lst.property_type] = type_train_counts.get(lst.property_type, 0) + 1
+        seg_train_counts[lst.property_segment] = seg_train_counts.get(lst.property_segment, 0) + 1
+        source_ids.add(lst.source_id)
+
+    trained_city_ids = sorted(cid for cid, cnt in city_train_counts.items() if cnt >= MIN_CITY_TRAIN_ROWS)
+    supported_property_types = sorted(pt for pt, cnt in type_train_counts.items() if cnt >= MIN_TYPE_TRAIN_ROWS)
+    supported_property_segments = sorted(seg for seg, cnt in seg_train_counts.items() if cnt >= MIN_TYPE_TRAIN_ROWS)
+
+    obs_min_date = train_rows[0].event_timestamp.date().isoformat()
+    obs_max_date = test_rows[-1].event_timestamp.date().isoformat()
 
     # Compute locality baseline strictly from training split to prevent leakage
     loc_prices: Dict[int, List[float]] = {}
@@ -114,6 +167,9 @@ def train_valuation_models(db: Session) -> Dict[str, Any]:
     X_test = build_valuation_dataframe(_to_dicts(test_rows), locality_baseline_map, global_median_psf)
     y_test = np.array([r.price_per_sqft_inr for r in test_rows], dtype=np.float64)
 
+    test_city_names = [c.name for _, _, c in test_tuples]
+    test_prop_types = [f"{r.property_segment}:{r.property_type}" for r in test_rows]
+
     candidates: List[Tuple[str, str, Any]] = [
         ("RidgeLinearBaseline", "LinearRegression", Pipeline([("scaler", StandardScaler()), ("model", Ridge(alpha=1.0))])),
         ("RandomForestValuation", "RandomForestRegressor", RandomForestRegressor(n_estimators=180, max_depth=12, random_state=42, n_jobs=-1)),
@@ -131,7 +187,6 @@ def train_valuation_models(db: Session) -> Dict[str, Any]:
     mlflow.set_tracking_uri(settings.MLFLOW_TRACKING_URI)
     mlflow.set_experiment(settings.MLFLOW_EXPERIMENT_NAME)
 
-    # Archive previous production models for valuation before evaluating new candidates
     existing_prod = (
         db.query(ModelRegistry)
         .filter(ModelRegistry.engine_type == "valuation", ModelRegistry.status == "production")
@@ -142,6 +197,7 @@ def train_valuation_models(db: Session) -> Dict[str, Any]:
     training_origin = "synthetic_demo" if all(r.is_synthetic for r in train_rows) else "mixed_or_real"
     results: List[Dict[str, Any]] = []
     best_entry: Dict[str, Any] = {}
+    baseline_rmse: float = float("inf")
 
     for model_name, algo_name, estimator in candidates:
         with mlflow.start_run(run_name=f"{model_name}_{version_tag}") as run:
@@ -155,7 +211,17 @@ def train_valuation_models(db: Session) -> Dict[str, Any]:
             q_high = float(np.quantile(residuals, 0.90))
 
             metrics = _compute_metrics(y_test, test_pred, q_low, q_high)
-            validation_passed = bool(metrics["r2_score"] >= 0.65 and metrics["mape"] <= 20.0)
+            by_city = _group_holdout_metrics(test_city_names, y_test, test_pred, q_low, q_high, min_samples=5)
+            by_type = _group_holdout_metrics(test_prop_types, y_test, test_pred, q_low, q_high, min_samples=5)
+
+            if model_name == "RidgeLinearBaseline":
+                baseline_rmse = metrics["rmse"]
+
+            validation_passed = bool(
+                metrics["r2_score"] >= 0.65
+                and metrics["mape"] <= 20.0
+                and metrics["rmse"] <= baseline_rmse * 1.15
+            )
 
             mlflow.log_params(
                 {
@@ -163,6 +229,8 @@ def train_valuation_models(db: Session) -> Dict[str, Any]:
                     "training_rows": len(X_train),
                     "test_rows": len(X_test),
                     "training_origin": training_origin,
+                    "trained_cities": len(trained_city_ids),
+                    "supported_property_types": ",".join(supported_property_types),
                 }
             )
             mlflow.log_metrics(metrics)
@@ -176,6 +244,13 @@ def train_valuation_models(db: Session) -> Dict[str, Any]:
                 "global_median_psf": global_median_psf,
                 "q_low_psf": q_low,
                 "q_high_psf": q_high,
+                "trained_city_ids": trained_city_ids,
+                "supported_property_types": supported_property_types,
+                "supported_property_segments": supported_property_segments,
+                "observation_date_range": {"min_date": obs_min_date, "max_date": obs_max_date},
+                "source_ids": sorted(source_ids),
+                "by_city_metrics": by_city,
+                "by_property_type_metrics": by_type,
                 "train_feature_means": X_train.mean().to_dict(),
                 "train_feature_stds": X_train.std().replace(0, 1).to_dict(),
                 "train_distribution_samples": X_train["locality_baseline_psf"].values[:500].tolist(),
@@ -194,12 +269,18 @@ def train_valuation_models(db: Session) -> Dict[str, Any]:
                 status="validated" if validation_passed else "candidate",
                 training_data_origin=training_origin,
                 training_rows=len(X_train),
-                feature_schema_json={"features": VALUATION_FEATURE_COLUMNS},
+                feature_schema_json={
+                    "features": VALUATION_FEATURE_COLUMNS,
+                    "trained_city_ids": trained_city_ids,
+                    "supported_property_types": supported_property_types,
+                    "supported_property_segments": supported_property_segments,
+                    "observation_date_range": {"min_date": obs_min_date, "max_date": obs_max_date},
+                },
                 limitations=(
                     "Trained on synthetic_demo Delhi NCR baseline records; estimates must not be treated as "
-                    "certified bank appraisals or live registered transaction guarantees."
+                    "certified bank appraisals, guaranteed sale prices, or transferable to unmodeled cities."
                     if training_origin == "synthetic_demo"
-                    else "Subject to local sample density and chronological drift."
+                    else "Valid only within modeled cities and supported property segments; subject to drift."
                 ),
             )
             db.add(reg)
@@ -220,6 +301,9 @@ def train_valuation_models(db: Session) -> Dict[str, Any]:
                 metrics_json={
                     **metrics,
                     "train_mae": round(float(mean_absolute_error(y_train, train_pred)), 2),
+                    "baseline_rmse": baseline_rmse,
+                    "by_city": by_city,
+                    "by_property_type": by_type,
                 },
             )
             db.add(ev)
@@ -231,6 +315,8 @@ def train_valuation_models(db: Session) -> Dict[str, Any]:
                 "algorithm": algo_name,
                 "version": version_tag,
                 "metrics": metrics,
+                "by_city": by_city,
+                "by_property_type": by_type,
                 "validation_passed": validation_passed,
                 "mlflow_run_id": run.info.run_id,
                 "registry_obj": reg,
@@ -239,7 +325,6 @@ def train_valuation_models(db: Session) -> Dict[str, Any]:
             if validation_passed and (not best_entry or metrics["rmse"] < best_entry["metrics"]["rmse"]):
                 best_entry = entry
 
-    # Only promote to production if at least one model strictly passed validation
     promoted_name = None
     if best_entry:
         for prev in existing_prod:
@@ -252,6 +337,8 @@ def train_valuation_models(db: Session) -> Dict[str, Any]:
         "version": version_tag,
         "training_rows": len(X_train),
         "test_rows": len(X_test),
+        "trained_city_ids": trained_city_ids,
+        "supported_property_types": supported_property_types,
         "promoted_model": promoted_name,
         "catboost_available": HAS_CATBOOST,
         "models": results,

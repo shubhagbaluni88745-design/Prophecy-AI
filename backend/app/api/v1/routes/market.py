@@ -1,9 +1,10 @@
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import desc, func
 from sqlalchemy.orm import Session
 
+from backend.app.api.v1.routes.localities import _haversine_km
 from backend.app.db.models import (
     AgentConversation,
     Alert,
@@ -15,10 +16,12 @@ from backend.app.db.models import (
     MarketIndex,
     MarketObservation,
     Notification,
+    PropertyListing,
     State,
+    Transaction,
 )
 from backend.app.db.session import get_db
-from ml_engine.forecasting.forecaster import generate_market_forecast
+from ml_engine.forecasting.forecaster import generate_market_forecast, get_city_forecast_coverage
 
 router = APIRouter(prefix="/market", tags=["Market Intelligence & Forecasting"])
 
@@ -373,11 +376,17 @@ def get_market_trends(
     }
 
 
+@router.get("/forecast/coverage")
+def get_forecast_coverage(db: Session = Depends(get_db)):
+    return get_city_forecast_coverage(db)
+
+
 @router.get("/forecast")
 def get_market_forecast(
     city_id: Optional[int] = Query(default=None),
     locality_id: Optional[int] = Query(default=None),
     property_category: str = Query(default="apartment"),
+    property_segment: str = Query(default="residential", pattern="^(residential|commercial)$"),
     observation_type: str = Query(default="asking_price"),
     horizon_months: int = Query(default=12),
     db: Session = Depends(get_db),
@@ -391,6 +400,7 @@ def get_market_forecast(
             city_id=city_id,
             locality_id=locality_id,
             property_category=property_category,
+            property_segment=property_segment,
             observation_type=observation_type,
             horizon_months=horizon_months,
         )
@@ -400,52 +410,276 @@ def get_market_forecast(
 
 @router.get("/compare")
 def compare_localities(
-    locality_ids: List[int] = Query(..., min_length=1, max_length=5),
+    locality_ids: List[int] = Query(..., min_length=1, max_length=3),
     property_category: str = Query(default="apartment"),
     db: Session = Depends(get_db),
 ):
-    results = []
+    if len(set(locality_ids)) != len(locality_ids):
+        raise HTTPException(status_code=422, detail="Duplicate locality_ids are not allowed in comparison.")
+
+    results: List[Dict[str, Any]] = []
+    aligned_periods: Dict[str, Dict[str, Any]] = {}
+    comparability_warnings: List[str] = []
+
     for lid in locality_ids:
         loc = db.query(Locality).filter(Locality.id == lid).first()
         if not loc:
-            continue
+            raise HTTPException(status_code=404, detail=f"Locality id={lid} not found.")
         city = db.query(City).filter(City.id == loc.city_id).first()
-        ask = (
+        state = db.query(State).filter(State.id == city.state_id).first() if city else None
+
+        ask_series = (
             db.query(MarketObservation)
             .filter(
                 MarketObservation.locality_id == lid,
                 MarketObservation.property_category == property_category,
                 MarketObservation.observation_type == "asking_price",
+                MarketObservation.validation_status == "validated",
             )
-            .order_by(desc(MarketObservation.period_date))
-            .first()
+            .order_by(MarketObservation.period_date.asc())
+            .all()
         )
-        reg = (
+        reg_series = (
             db.query(MarketObservation)
             .filter(
                 MarketObservation.locality_id == lid,
                 MarketObservation.property_category == property_category,
                 MarketObservation.observation_type == "registered_transaction",
+                MarketObservation.validation_status == "validated",
             )
-            .order_by(desc(MarketObservation.period_date))
-            .first()
+            .order_by(MarketObservation.period_date.asc())
+            .all()
         )
-        infra_cnt = db.query(func.count(InfrastructureProject.id)).filter(
-            (InfrastructureProject.locality_id == lid) | (InfrastructureProject.city_id == loc.city_id)
-        ).scalar() or 0
+
+        ask = ask_series[-1] if ask_series else None
+        reg = reg_series[-1] if reg_series else None
+
+        reg_by_period = {r.period_date.isoformat(): r.median_price_sqft_inr for r in reg_series}
+        hist_series = []
+        source_ids = set()
+        latest_ts = None
+
+        for a in ask_series:
+            source_ids.add(a.source_id)
+            p_str = a.period_date.isoformat()
+            latest_ts = max(latest_ts, a.collection_timestamp) if latest_ts else a.collection_timestamp
+            reg_val = reg_by_period.get(p_str)
+            hist_series.append(
+                {
+                    "period_date": p_str,
+                    "asking_psf_inr": a.median_price_sqft_inr,
+                    "registered_psf_inr": reg_val,
+                    "data_origin": a.data_origin,
+                }
+            )
+            row_chart = aligned_periods.setdefault(p_str, {"period_date": p_str})
+            row_chart[f"loc_{lid}_asking"] = a.median_price_sqft_inr
+            if reg_val is not None:
+                row_chart[f"loc_{lid}_registered"] = reg_val
+
+        # Individual validated property listing metrics (asking ticket + sqft)
+        listing_q = db.query(PropertyListing).filter(
+            PropertyListing.locality_id == lid,
+            PropertyListing.validation_status == "validated",
+            PropertyListing.is_duplicate.is_(False),
+        )
+        if property_category in {"apartment", "builder_floor", "independent_house", "villa"}:
+            cat_listing_q = listing_q.filter(PropertyListing.property_type == property_category)
+        else:
+            cat_listing_q = listing_q
+
+        avail_count = cat_listing_q.count()
+        avg_ticket = (
+            db.query(func.avg(PropertyListing.asking_price_inr))
+            .filter(
+                PropertyListing.locality_id == lid,
+                PropertyListing.property_type == property_category,
+                PropertyListing.validation_status == "validated",
+                PropertyListing.is_duplicate.is_(False),
+            )
+            .scalar()
+        )
+        avg_psf = (
+            db.query(func.avg(PropertyListing.price_per_sqft_inr))
+            .filter(
+                PropertyListing.locality_id == lid,
+                PropertyListing.property_type == property_category,
+                PropertyListing.validation_status == "validated",
+                PropertyListing.is_duplicate.is_(False),
+            )
+            .scalar()
+        )
+        for s_id, in cat_listing_q.with_entities(PropertyListing.source_id).distinct().all():
+            source_ids.add(s_id)
+
+        txn_count = (
+            db.query(func.count(Transaction.id))
+            .filter(
+                Transaction.locality_id == lid,
+                Transaction.property_type == property_category,
+                Transaction.validation_status == "validated",
+            )
+            .scalar()
+            or 0
+        )
+
+        # Infrastructure & connectivity
+        city_infra = (
+            db.query(InfrastructureProject)
+            .filter(
+                (InfrastructureProject.locality_id == lid)
+                | (InfrastructureProject.city_id == loc.city_id)
+            )
+            .all()
+        )
+        nearest_km: Optional[float] = None
+        nearest_name: Optional[str] = None
+        for p in city_infra:
+            if p.latitude is not None and p.longitude is not None:
+                dist = round(_haversine_km(loc.latitude, loc.longitude, p.latitude, p.longitude), 2)
+                if nearest_km is None or dist < nearest_km:
+                    nearest_km = dist
+                    nearest_name = p.name
+
+        sources = (
+            db.query(DataSource).filter(DataSource.id.in_(list(source_ids))).all()
+            if source_ids
+            else []
+        )
+
+        is_synth = bool(ask.is_synthetic) if ask else (loc.data_availability_status == "demonstration_data_only")
+        limitations: List[str] = []
+        if is_synth:
+            limitations.append("Observation series uses synthetic_demo demonstration data.")
+        if len(ask_series) < 12:
+            limitations.append(
+                f"Limited observation depth ({len(ask_series)} months); 12-month YoY and long-horizon comparisons are unavailable."
+            )
+        if avail_count == 0:
+            limitations.append(f"No validated individual '{property_category}' listings available.")
+        if txn_count == 0:
+            limitations.append(f"No validated individual '{property_category}' registered transactions available.")
+        limitations.append("Rental yield is unavailable (no verified rental feed integrated).")
+
         results.append(
             {
                 "locality_id": loc.id,
                 "locality": loc.name,
+                "city_id": city.id if city else None,
                 "city": city.name if city else "",
+                "state": state.name if state else "",
+                "region": city.region if city else "",
+                "zone": loc.zone,
+                "pin_code": loc.pin_code,
                 "asking_psf_inr": ask.median_price_sqft_inr if ask else loc.median_price_sqft_inr,
+                "avg_listing_psf_inr": round(float(avg_psf), 2) if avg_psf is not None else None,
+                "avg_listing_price_inr": round(float(avg_ticket), 2) if avg_ticket is not None else None,
                 "registered_psf_inr": reg.median_price_sqft_inr if reg else None,
                 "yoy_change_pct": ask.yoy_change_pct if ask else None,
                 "qoq_change_pct": ask.qoq_change_pct if ask else None,
+                "available_property_count": int(avail_count),
+                "registered_transaction_count": int(txn_count),
                 "data_coverage_score": loc.data_coverage_score,
                 "data_availability_status": loc.data_availability_status,
-                "infrastructure_projects_count": infra_cnt,
+                "observation_months_count": len(ask_series),
+                "latest_observation_period": ask.period_date.isoformat() if ask else None,
+                "last_data_update_at": (
+                    latest_ts.isoformat()
+                    if latest_ts
+                    else (loc.last_data_update_at.isoformat() if loc.last_data_update_at else None)
+                ),
+                "is_synthetic": is_synth,
                 "data_origin": ask.data_origin if ask else loc.data_availability_status,
+                "infrastructure_projects_count": len(city_infra),
+                "infrastructure": {
+                    "projects_count": len(city_infra),
+                    "nearest_km": nearest_km,
+                    "nearest_name": nearest_name,
+                    "project_names": [p.name for p in city_infra[:4]],
+                },
+                "rental_yield": {
+                    "available": False,
+                    "yield_pct": None,
+                    "note": "No verified rental yield feed integrated.",
+                },
+                "sources": [
+                    {"name": s.name, "slug": s.slug, "connection_status": s.connection_status}
+                    for s in sources
+                ],
+                "historical_series": hist_series[-24:],
+                "limitations": limitations,
             }
         )
-    return {"comparisons": results}
+
+    # Cross-locality comparability warnings (never hide incompatibilities)
+    month_counts = {r["locality"]: r["observation_months_count"] for r in results}
+    if len(set(month_counts.values())) > 1:
+        summary_depths = ", ".join(f"{name}: {cnt}m" for name, cnt in month_counts.items())
+        comparability_warnings.append(
+            f"Observation depth mismatch across selected localities ({summary_depths}); shorter series lack full-year YoY metrics."
+        )
+    origins = {r["data_origin"] for r in results}
+    if len(origins) > 1:
+        comparability_warnings.append(
+            f"Mixed data origins compared ({', '.join(sorted(origins))}); interpret cross-locality spreads cautiously."
+        )
+    statuses = {r["data_availability_status"] for r in results}
+    if len(statuses) > 1:
+        comparability_warnings.append(
+            f"Mixed coverage tiers compared ({', '.join(sorted(statuses))}); partial-data localities carry higher uncertainty."
+        )
+    if any(r["available_property_count"] == 0 for r in results):
+        missing_names = [r["locality"] for r in results if r["available_property_count"] == 0]
+        comparability_warnings.append(
+            f"Individual property listing counts and average ticket prices are unavailable for: {', '.join(missing_names)}."
+        )
+    comparability_warnings.append("Rental yields are unavailable across all selected localities and are not estimated.")
+
+    # Evidence-based metric differences (explicitly NOT an overall ranking)
+    metric_differences: List[str] = []
+    priced = [r for r in results if r["asking_psf_inr"] is not None]
+    if len(priced) >= 2:
+        hi = max(priced, key=lambda x: x["asking_psf_inr"])
+        lo = min(priced, key=lambda x: x["asking_psf_inr"])
+        diff = hi["asking_psf_inr"] - lo["asking_psf_inr"]
+        pct = (diff / lo["asking_psf_inr"] * 100.0) if lo["asking_psf_inr"] else 0.0
+        metric_differences.append(
+            f"Asking Price/sqft Spread: {hi['locality']} ({hi['city']}) at ₹{hi['asking_psf_inr']:,.0f}/sqft vs "
+            f"{lo['locality']} ({lo['city']}) at ₹{lo['asking_psf_inr']:,.0f}/sqft (+₹{diff:,.0f}/sqft, +{pct:.1f}%)."
+        )
+
+    yoy_items = [r for r in results if r["yoy_change_pct"] is not None]
+    if len(yoy_items) >= 2:
+        hi_g = max(yoy_items, key=lambda x: x["yoy_change_pct"])
+        lo_g = min(yoy_items, key=lambda x: x["yoy_change_pct"])
+        metric_differences.append(
+            f"Validated Asking YoY Growth: {hi_g['locality']} ({hi_g['yoy_change_pct']:+.2f}%) vs "
+            f"{lo_g['locality']} ({lo_g['yoy_change_pct']:+.2f}%)."
+        )
+
+    if len(results) >= 2:
+        avail_summary = ", ".join(
+            f"{r['locality']}: {r['available_property_count']} listings" for r in results
+        )
+        metric_differences.append(f"Property Availability ({property_category}): {avail_summary}.")
+
+    infra_items = [r for r in results if r["infrastructure"]["nearest_km"] is not None]
+    if infra_items:
+        closest = min(infra_items, key=lambda x: x["infrastructure"]["nearest_km"])
+        metric_differences.append(
+            f"Recorded Infra Proximity: {closest['locality']} is {closest['infrastructure']['nearest_km']} km from {closest['infrastructure']['nearest_name']}."
+        )
+
+    metric_differences.append(
+        "No overall locality rank or composite score is assigned; metrics are presented individually with source and coverage disclosures."
+    )
+
+    chart_rows = [aligned_periods[k] for k in sorted(aligned_periods.keys())][-24:]
+    return {
+        "property_category": property_category,
+        "comparisons": results,
+        "aligned_historical_chart": chart_rows,
+        "comparability_warnings": comparability_warnings,
+        "metric_differences": metric_differences,
+        "overall_ranking_applied": False,
+    }

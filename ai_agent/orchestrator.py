@@ -210,13 +210,17 @@ def run_agent_query(
             )
         )
         tool_outputs["valuation"] = val
-        if "estimated_value_inr" in val:
+        if val.get("estimated_value_inr") is not None:
             key_findings.append(
                 f"Estimated Value: ₹{val['estimated_value_inr']:,.0f} "
                 f"(₹{val['estimated_price_per_sqft_inr']:,.0f}/sqft), 80% interval "
                 f"₹{val['prediction_interval_inr']['lower']:,.0f} – ₹{val['prediction_interval_inr']['upper']:,.0f}."
             )
             model_info_out = val["model_info"]
+            limitations.extend(val.get("data_quality_warnings", []))
+        else:
+            key_findings.append(val.get("unavailable_reason") or val.get("error") or "Valuation unavailable.")
+            model_info_out = val.get("model_info")
             limitations.extend(val.get("data_quality_warnings", []))
 
     elif any(k in q_lower for k in ["forecast", "predict", "future", "expected", "trend", "reliable", "accuracy", "model"]):

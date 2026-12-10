@@ -4,6 +4,7 @@ export type NavModule =
   | "forecasting"
   | "valuation"
   | "explorer"
+  | "compare"
   | "surveillance"
   | "news"
   | "assistant"
@@ -51,6 +52,7 @@ export interface LocalityItem {
   city_id: number;
   city_name?: string;
   state_name?: string;
+  region?: string;
   name: string;
   zone: string | null;
   pin_code: string | null;
@@ -62,6 +64,12 @@ export interface LocalityItem {
   median_price_sqft_inr: number | null;
   last_data_update_at?: string | null;
   boundary_geojson?: GeoJSON.GeoJsonObject | null;
+  available_property_count?: number;
+  registered_txn_count?: number;
+  latest_asking_yoy_pct?: number | null;
+  growth_category?: string | null;
+  nearest_infra_km?: number | null;
+  nearest_infra_name?: string | null;
 }
 
 export interface GeoHierarchy {

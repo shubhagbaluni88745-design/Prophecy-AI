@@ -1,12 +1,14 @@
-from typing import Optional
+import math
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import desc
+from sqlalchemy import desc, func
 from sqlalchemy.orm import Session
 
 from backend.app.db.models import (
     Anomaly,
     City,
+    DataSource,
     InfrastructureProject,
     Locality,
     MarketObservation,
@@ -19,11 +21,37 @@ from backend.app.db.session import get_db
 router = APIRouter(prefix="/localities", tags=["Locality Explorer"])
 
 
+def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2.0 * r * math.asin(math.sqrt(a))
+
+
+def _classify_growth(yoy_pct: Optional[float], coverage: float) -> Optional[str]:
+    if yoy_pct is None or coverage < 0.5:
+        return None
+    if yoy_pct >= 10.0:
+        return "high_growth"
+    if yoy_pct >= 5.0:
+        return "moderate_growth"
+    return "steady"
+
+
 @router.get("")
 def list_localities(
     city_id: Optional[int] = Query(default=None),
     state_id: Optional[int] = Query(default=None),
+    region: Optional[str] = Query(default=None),
     q: Optional[str] = Query(default=None),
+    property_segment: Optional[str] = Query(default=None),
+    property_category: Optional[str] = Query(default=None),
+    min_price_psf: Optional[float] = Query(default=None, ge=0),
+    max_price_psf: Optional[float] = Query(default=None, ge=0),
+    infra_proximity_km: Optional[float] = Query(default=None, gt=0, le=50),
+    growth_category: Optional[str] = Query(default=None),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=30, ge=1, le=100),
     db: Session = Depends(get_db),
@@ -37,26 +65,96 @@ def list_localities(
         query = query.filter(Locality.city_id == city_id)
     if state_id:
         query = query.filter(City.state_id == state_id)
+    if region:
+        query = query.filter(City.region.ilike(region))
     if q:
         query = query.filter(
             Locality.name.ilike(f"%{q}%")
             | City.name.ilike(f"%{q}%")
             | Locality.pin_code.ilike(f"%{q}%")
         )
+    if min_price_psf is not None:
+        query = query.filter(Locality.median_price_sqft_inr >= min_price_psf)
+    if max_price_psf is not None:
+        query = query.filter(Locality.median_price_sqft_inr <= max_price_psf)
 
-    total = query.count()
-    items = query.order_by(City.is_pilot.desc(), Locality.name.asc()).offset((page - 1) * page_size).limit(page_size).all()
-    return {
-        "total": total,
-        "page": page,
-        "page_size": page_size,
-        "items": [
+    rows = query.order_by(City.is_pilot.desc(), Locality.name.asc()).all()
+
+    # Preload aggregates cleanly
+    listing_q = db.query(PropertyListing.locality_id, func.count(PropertyListing.id)).filter(
+        PropertyListing.validation_status == "validated",
+        PropertyListing.is_duplicate.is_(False),
+    )
+    if property_segment:
+        listing_q = listing_q.filter(PropertyListing.property_segment == property_segment)
+    if property_category:
+        listing_q = listing_q.filter(PropertyListing.property_type == property_category)
+    listing_counts = dict(listing_q.group_by(PropertyListing.locality_id).all())
+
+    txn_q = db.query(Transaction.locality_id, func.count(Transaction.id)).filter(
+        Transaction.validation_status == "validated"
+    )
+    if property_segment:
+        txn_q = txn_q.filter(Transaction.property_segment == property_segment)
+    if property_category:
+        txn_q = txn_q.filter(Transaction.property_type == property_category)
+    txn_counts = dict(txn_q.group_by(Transaction.locality_id).all())
+
+    # Latest validated YoY asking observation per locality
+    obs_cat = property_category if property_category in {"apartment", "builder_floor"} else "apartment"
+    obs_q = db.query(MarketObservation).filter(
+        MarketObservation.observation_type == "asking_price",
+        MarketObservation.property_category == obs_cat,
+        MarketObservation.validation_status == "validated",
+    )
+    if property_segment:
+        obs_q = obs_q.filter(MarketObservation.property_segment == property_segment)
+    latest_obs_by_loc: Dict[int, MarketObservation] = {}
+    for o in obs_q.order_by(MarketObservation.period_date.asc()).all():
+        latest_obs_by_loc[o.locality_id] = o
+
+    # Infrastructure proximity map
+    infra_by_city: Dict[int, List[InfrastructureProject]] = {}
+    for p in db.query(InfrastructureProject).all():
+        infra_by_city.setdefault(p.city_id, []).append(p)
+
+    filtered_items: List[Dict[str, Any]] = []
+    for l, c, s in rows:
+        prop_count = int(listing_counts.get(l.id, 0))
+        txn_count = int(txn_counts.get(l.id, 0))
+        latest_obs = latest_obs_by_loc.get(l.id)
+
+        # If segment/category filter explicitly set, require matching listings or observations
+        if property_segment and prop_count == 0 and latest_obs is None:
+            continue
+        if property_category and prop_count == 0 and latest_obs is None:
+            continue
+
+        nearest_km: Optional[float] = None
+        nearest_name: Optional[str] = None
+        for p in infra_by_city.get(c.id, []):
+            if p.latitude is not None and p.longitude is not None:
+                d = round(_haversine_km(l.latitude, l.longitude, p.latitude, p.longitude), 2)
+                if nearest_km is None or d < nearest_km:
+                    nearest_km = d
+                    nearest_name = p.name
+
+        if infra_proximity_km is not None and (nearest_km is None or nearest_km > infra_proximity_km):
+            continue
+
+        yoy_val = latest_obs.yoy_change_pct if latest_obs else None
+        g_cat = _classify_growth(yoy_val, l.data_coverage_score)
+        if growth_category and g_cat != growth_category:
+            continue
+
+        filtered_items.append(
             {
                 "id": l.id,
                 "name": l.name,
                 "city_id": c.id,
                 "city_name": c.name,
                 "state_name": s.name,
+                "region": c.region,
                 "zone": l.zone,
                 "pin_code": l.pin_code,
                 "latitude": l.latitude,
@@ -67,9 +165,22 @@ def list_localities(
                 "median_price_sqft_inr": l.median_price_sqft_inr,
                 "last_data_update_at": l.last_data_update_at.isoformat() if l.last_data_update_at else None,
                 "boundary_geojson": l.boundary_geojson,
+                "available_property_count": prop_count,
+                "registered_txn_count": txn_count,
+                "latest_asking_yoy_pct": yoy_val,
+                "growth_category": g_cat,
+                "nearest_infra_km": nearest_km,
+                "nearest_infra_name": nearest_name,
             }
-            for l, c, s in items
-        ],
+        )
+
+    total = len(filtered_items)
+    paged = filtered_items[(page - 1) * page_size : page * page_size]
+    return {
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "items": paged,
     }
 
 
@@ -92,35 +203,59 @@ def get_locality_detail(locality_id: int, db: Session = Depends(get_db)):
         .order_by(MarketObservation.period_date.asc())
         .all()
     )
-    trend_map = {}
+    trend_map: Dict[str, Dict[str, Any]] = {}
     latest_ts = None
+    latest_ask_obs = None
+    latest_reg_obs = None
+    source_ids = set()
+
     for o in obs:
+        source_ids.add(o.source_id)
         p = o.period_date.isoformat()
         latest_ts = max(latest_ts, o.collection_timestamp) if latest_ts else o.collection_timestamp
-        entry = trend_map.setdefault(p, {"period_date": p, "asking_psf": None, "registered_psf": None, "data_origin": o.data_origin})
+        entry = trend_map.setdefault(
+            p,
+            {"period_date": p, "asking_psf": None, "registered_psf": None, "data_origin": o.data_origin},
+        )
         if o.observation_type == "asking_price":
             entry["asking_psf"] = o.median_price_sqft_inr
+            latest_ask_obs = o
         else:
             entry["registered_psf"] = o.median_price_sqft_inr
+            latest_reg_obs = o
 
     infra = db.query(InfrastructureProject).filter(
         (InfrastructureProject.locality_id == loc.id) | (InfrastructureProject.city_id == city.id)
     ).all()
 
-    listings = (
-        db.query(PropertyListing)
-        .filter(PropertyListing.locality_id == loc.id, PropertyListing.validation_status == "validated")
-        .order_by(desc(PropertyListing.event_timestamp))
-        .limit(8)
-        .all()
+    listings_q = db.query(PropertyListing).filter(
+        PropertyListing.locality_id == loc.id,
+        PropertyListing.validation_status == "validated",
+        PropertyListing.is_duplicate.is_(False),
     )
-    txns = (
-        db.query(Transaction)
-        .filter(Transaction.locality_id == loc.id)
-        .order_by(desc(Transaction.registration_date))
-        .limit(6)
-        .all()
+    available_property_count = listings_q.count()
+    avg_listing_psf = (
+        db.query(func.avg(PropertyListing.price_per_sqft_inr))
+        .filter(
+            PropertyListing.locality_id == loc.id,
+            PropertyListing.validation_status == "validated",
+            PropertyListing.is_duplicate.is_(False),
+        )
+        .scalar()
     )
+    listings = listings_q.order_by(desc(PropertyListing.event_timestamp)).limit(8).all()
+    for l in listings:
+        source_ids.add(l.source_id)
+
+    txns_q = db.query(Transaction).filter(
+        Transaction.locality_id == loc.id,
+        Transaction.validation_status == "validated",
+    )
+    registered_txn_count = txns_q.count()
+    txns = txns_q.order_by(desc(Transaction.registration_date)).limit(6).all()
+    for t in txns:
+        source_ids.add(t.source_id)
+
     anomalies = (
         db.query(Anomaly)
         .filter(Anomaly.locality_id == loc.id)
@@ -129,12 +264,20 @@ def get_locality_detail(locality_id: int, db: Session = Depends(get_db)):
         .all()
     )
 
+    sources = (
+        db.query(DataSource).filter(DataSource.id.in_(list(source_ids))).all()
+        if source_ids
+        else []
+    )
+
     return {
         "locality": {
             "id": loc.id,
             "name": loc.name,
             "city": city.name,
+            "city_id": city.id,
             "state": state.name,
+            "region": city.region,
             "zone": loc.zone,
             "pin_code": loc.pin_code,
             "latitude": loc.latitude,
@@ -146,6 +289,35 @@ def get_locality_detail(locality_id: int, db: Session = Depends(get_db)):
             "boundary_geojson": loc.boundary_geojson,
             "latest_collection_timestamp": latest_ts.isoformat() if latest_ts else None,
         },
+        "summary_metrics": {
+            "avg_asking_price_sqft_inr": round(float(avg_listing_psf), 2)
+            if avg_listing_psf is not None
+            else (latest_ask_obs.median_price_sqft_inr if latest_ask_obs else loc.median_price_sqft_inr),
+            "median_asking_obs_psf_inr": latest_ask_obs.median_price_sqft_inr if latest_ask_obs else None,
+            "median_registered_psf_inr": latest_reg_obs.median_price_sqft_inr if latest_reg_obs else None,
+            "asking_yoy_change_pct": latest_ask_obs.yoy_change_pct if latest_ask_obs else None,
+            "asking_qoq_change_pct": latest_ask_obs.qoq_change_pct if latest_ask_obs else None,
+            "available_property_count": available_property_count,
+            "registered_transaction_count": registered_txn_count,
+            "growth_category": _classify_growth(
+                latest_ask_obs.yoy_change_pct if latest_ask_obs else None,
+                loc.data_coverage_score,
+            ),
+            "rental_indicator": {
+                "available": False,
+                "yield_pct": None,
+                "note": "No verified rental yield feed integrated yet; synthetic rental figures are not fabricated.",
+            },
+        },
+        "sources": [
+            {
+                "name": s.name,
+                "slug": s.slug,
+                "connection_status": s.connection_status,
+                "license_notes": s.license_notes,
+            }
+            for s in sources
+        ],
         "historical_trend": list(trend_map.values()),
         "infrastructure_projects": [
             {
@@ -155,6 +327,7 @@ def get_locality_detail(locality_id: int, db: Session = Depends(get_db)):
                 "status": p.status,
                 "expected_completion_year": p.expected_completion_year,
                 "estimated_budget_cr": p.estimated_budget_cr,
+                "impact_radius_km": p.impact_radius_km,
                 "verification_status": p.verification_status,
                 "source_url": p.source_url,
             }
@@ -165,6 +338,7 @@ def get_locality_detail(locality_id: int, db: Session = Depends(get_db)):
                 "id": l.id,
                 "title": l.title,
                 "property_type": l.property_type,
+                "property_segment": l.property_segment,
                 "asking_price_inr": l.asking_price_inr,
                 "built_up_area_sqft": l.built_up_area_sqft,
                 "price_per_sqft_inr": l.price_per_sqft_inr,
@@ -179,6 +353,7 @@ def get_locality_detail(locality_id: int, db: Session = Depends(get_db)):
             {
                 "id": t.id,
                 "property_type": t.property_type,
+                "property_segment": t.property_segment,
                 "registered_price_inr": t.registered_price_inr,
                 "built_up_area_sqft": t.built_up_area_sqft,
                 "price_per_sqft_inr": t.price_per_sqft_inr,

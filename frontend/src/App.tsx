@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import {
   Activity,
+  ArrowLeftRight,
   BarChart3,
   Bell,
   Bot,
@@ -23,6 +24,7 @@ import { Badge } from "./components/Badge";
 import { AIAssistantModule } from "./modules/AIAssistantModule";
 import { AlertsModule } from "./modules/AlertsModule";
 import { DataReliabilityModule } from "./modules/DataReliabilityModule";
+import { LocalityComparisonModule } from "./modules/LocalityComparisonModule";
 import { LocalityExplorerModule } from "./modules/LocalityExplorerModule";
 import { MarketIntelligenceModule } from "./modules/MarketIntelligenceModule";
 import { MarketSurveillanceModule } from "./modules/MarketSurveillanceModule";
@@ -40,6 +42,7 @@ const NAV_ITEMS: Array<{ id: NavModule; label: string; icon: React.ReactNode }> 
   { id: "forecasting", label: "Price Forecasting", icon: <TrendingUp className="w-4 h-4" /> },
   { id: "valuation", label: "Property Valuation", icon: <Calculator className="w-4 h-4" /> },
   { id: "explorer", label: "Locality Explorer", icon: <Globe2 className="w-4 h-4" /> },
+  { id: "compare", label: "Locality Comparison", icon: <ArrowLeftRight className="w-4 h-4" /> },
   { id: "surveillance", label: "Market Surveillance", icon: <ShieldAlert className="w-4 h-4" /> },
   { id: "news", label: "News & Infrastructure", icon: <Newspaper className="w-4 h-4" /> },
   { id: "assistant", label: "AI Research Assistant", icon: <Bot className="w-4 h-4" /> },
@@ -53,6 +56,15 @@ export function App() {
   const [active, setActive] = useState<NavModule>("overview");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [geo, setGeo] = useState<GeoHierarchy | null>(null);
+  const [compareIds, setCompareIds] = useState<number[]>([]);
+
+  const handleToggleCompare = (locId: number) => {
+    setCompareIds((prev) => {
+      if (prev.includes(locId)) return prev.filter((id) => id !== locId);
+      if (prev.length >= 3) return prev;
+      return [...prev, locId];
+    });
+  };
   const [user, setUser] = useState<AuthUser | null>(() => {
     try {
       const raw = localStorage.getItem("prophecy_user");
@@ -102,7 +114,22 @@ export function App() {
       case "valuation":
         return <PropertyValuationModule geo={geo} />;
       case "explorer":
-        return <LocalityExplorerModule />;
+        return (
+          <LocalityExplorerModule
+            geo={geo}
+            compareIds={compareIds}
+            onToggleCompare={handleToggleCompare}
+            onOpenCompare={() => setActive("compare")}
+          />
+        );
+      case "compare":
+        return (
+          <LocalityComparisonModule
+            geo={geo}
+            selectedIds={compareIds}
+            onChangeIds={setCompareIds}
+          />
+        );
       case "surveillance":
         return <MarketSurveillanceModule user={user} />;
       case "news":

@@ -22,11 +22,36 @@ export const Badge: React.FC<BadgeProps> = ({ label, tone = "slate" }) => (
   </span>
 );
 
+export const AvailabilityBadge: React.FC<{ status?: string | null }> = ({ status }) => {
+  switch (status) {
+    case "verified_data_available":
+      return <Badge label="VERIFIED DATA" tone="emerald" />;
+    case "partial_data_available":
+    case "expansion_limited":
+      return <Badge label="PARTIAL DATA" tone="sky" />;
+    case "demonstration_data_only":
+    case "synthetic_demo":
+    case "pilot_synthetic":
+      return <Badge label="DEMO DATA ONLY" tone="amber" />;
+    case "forecast_unavailable":
+      return <Badge label="FORECAST UNAVAILABLE" tone="rose" />;
+    case "data_collection_pending":
+    case "pending_connector":
+    default:
+      return <Badge label="DATA PENDING" tone="slate" />;
+  }
+};
+
 export const OriginBadge: React.FC<{ origin?: string | null; isSynthetic?: boolean }> = ({
   origin,
   isSynthetic,
 }) => {
-  if (isSynthetic || origin === "synthetic_demo" || origin === "pilot_synthetic") {
+  if (
+    isSynthetic ||
+    origin === "synthetic_demo" ||
+    origin === "pilot_synthetic" ||
+    origin === "demonstration_data_only"
+  ) {
     return <Badge label="SYNTHETIC DEMO" tone="amber" />;
   }
   if (origin === "rss_feed" || origin === "rss_syndicated") {
@@ -35,8 +60,14 @@ export const OriginBadge: React.FC<{ origin?: string | null; isSynthetic?: boole
   if (origin === "curated_public_reference") {
     return <Badge label="PUBLIC REF" tone="sky" />;
   }
-  if (origin === "observed" || origin === "connected") {
+  if (origin === "observed" || origin === "connected" || origin === "verified_data_available") {
     return <Badge label="OBSERVED" tone="emerald" />;
+  }
+  if (origin === "partial_data_available") {
+    return <Badge label="PARTIAL DATA" tone="sky" />;
+  }
+  if (origin === "data_collection_pending") {
+    return <Badge label="DATA PENDING" tone="slate" />;
   }
   return <Badge label={(origin || "UNVERIFIED").toUpperCase()} tone="slate" />;
 };

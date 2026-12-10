@@ -87,15 +87,15 @@ Cities are grouped by rollout phase and region. Every city carries an explicit `
   - Full codebase, database, ML, map, and Git audit; create `docs/MULTI_CITY_EXPANSION.md` and `docs/IMPLEMENTATION_STATUS.md`.
 - **Milestone 1 — Multi-City and Geographical Data Architecture (`COMPLETE`)**
   - Expanded `india_geo.py` to 16 States/UTs and 27 cities (Groups A, B, C) with real coordinates, Alembic migration `25179cb51965` for standardized availability statuses, `region`, `city_group`, `forecast_available`, `last_data_update_at`, `boundary_geojson`, and `property_segment`; added `/api/v1/market/cities` and PIN-code search; isolated pytest artifacts to temp directories and resolved `README.md` conflict markers.
-- **Milestone 2 — Interactive Locality Explorer & Searchable City Selector (`NEXT`)**
-  - Searchable city selector grouped by state/region with coverage badges, city-switching map fly-to, synchronized filters (residential/commercial, category, price range, infra proximity, validated growth), enriched locality panel (rental indicators where available / honest unavailable flags, source freshness), and preserved Street/Satellite switcher.
-- **Milestone 3 — Locality Comparison Engine (Up to 3 Cross-City Localities)**
-  - Dedicated 3-locality cross-city comparison endpoint & UI view comparing asking vs registered prices, historical curves, rental yield (where supported), property counts, infra access, freshness, and explicit incomparability warnings.
-- **Milestone 4 — City-Aware Property Valuation**
-  - Enforce city-scope gating in `ml_engine/valuation/predictor.py` (train/select city-scoped or NCR-regional models; refuse or prominently gate unmodeled cities instead of blindly applying NCR coefficients), expose city selector & richer confidence/comparables in UI.
-- **Milestone 5 — Market Forecasting Improvements**
-  - Add LightGBM lag forecaster, macro exogenous indicators where aligned, city/locality forecast availability badges, and explicit `forecast_unavailable` enforcement across all 27 cities.
-- **Milestone 6 — AI Research Assistant Improvements**
+- **Milestone 2 — Interactive Locality Explorer & Searchable City Selector (`COMPLETE`)**
+  - Implemented `CitySelector.tsx` (27 Indian cities grouped by state/region with coverage & forecast badges), upgraded `LeafletMap.tsx` with `focusCenter` city-switch navigation preserving Street/Satellite layers, synchronized filters on `GET /api/v1/localities` (`property_segment`, `property_category`, price bands, `infra_proximity_km`, `growth_category`), and enriched `GET /api/v1/localities/{id}` + `LocalityExplorerModule.tsx` with separated asking vs registered metrics and unavailable rental disclosure.
+- **Milestone 3 — Locality Comparison Engine (Up to 3 Cross-City Localities) (`COMPLETE`)**
+  - Upgraded `GET /api/v1/market/compare` (1–3 distinct localities across cities, duplicate rejection, aligned historical series, listing/transaction counts, Haversine infra access, source/freshness provenance, comparability warnings, and non-ranking evidence-based metric differences) and built `LocalityComparisonModule.tsx` wired into `App.tsx` and `LocalityExplorerModule.tsx`.
+- **Milestone 4 — City-Aware Property Valuation (`COMPLETE`)**
+  - Upgraded `trainer.py` with per-city and per-property-type/segment chronological holdout evaluations and strict `trained_city_ids` / `supported_property_types` tracking; upgraded `predictor.py` to prohibit cross-city transfer to unmodeled cities and unsupported types (`plot`, `commercial`), added `GET /api/v1/property/coverage`, human-readable SHAP summaries with non-causation disclosures, and upgraded `PropertyValuationModule.tsx`.
+- **Milestone 5 — Market Forecasting Improvements (`COMPLETE`)**
+  - Upgraded `ml_engine/forecasting/forecaster.py` with `NaiveDriftBaseline` comparison (`beats_baseline`, `skill_vs_baseline_pct`), WAPE & directional accuracy via rolling-origin backtesting, `property_segment` filtering, missing-month/staleness checks, `GET /api/v1/market/forecast/coverage` across all 27 cities, per-geography `ModelEvaluation` persistence, strict `unavailable` gating, and upgraded `PriceForecastingModule.tsx`.
+- **Milestone 6 — AI Research Assistant Improvements (`NEXT`)**
   - Multi-turn `session_id` memory, cross-city growth ranking & comparison tool queries (Pune, Bengaluru, Mumbai, Hyderabad, Noida, Gurugram), saved research sessions, and strict tool-grounding tests.
 - **Milestone 7 — Market Surveillance & Advanced AI**
   - Trend classification, news sentiment scoring, spatial clustering anomaly detection, and explicit non-causal infrastructure vs price disclaimers.
