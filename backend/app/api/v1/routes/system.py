@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, Request
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import desc, func
 from sqlalchemy.orm import Session
 
@@ -78,9 +80,12 @@ def get_data_health(db: Session = Depends(get_db)):
 
 
 @router.get("/model-health")
-def get_model_health(db: Session = Depends(get_db)):
+def get_model_health(
+    engine_type: Optional[str] = Query(default=None, pattern="^(valuation|forecasting|anomaly)$"),
+    db: Session = Depends(get_db),
+):
     settings = get_settings()
-    report = evaluate_model_drift_and_health(db)
+    report = evaluate_model_drift_and_health(db, engine_type_filter=engine_type)
     report["mlflow_tracking_uri"] = settings.MLFLOW_TRACKING_URI
     report["mlflow_experiment_name"] = settings.MLFLOW_EXPERIMENT_NAME
     return report
