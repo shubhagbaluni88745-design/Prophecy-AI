@@ -1,19 +1,111 @@
-import React, { useEffect, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  RefreshCw,
+  ShieldCheck,
+  AlertTriangle,
+  Database,
+  Clock,
+  CheckCircle2,
+  Search,
+} from "lucide-react";
 import { apiFetch } from "../api/client";
 import { Badge } from "../components/Badge";
 import { StatCard } from "../components/StatCard";
-import { AuthUser } from "../types/api";
+import type { AuthUser } from "../types/api";
 
 interface DataHealthResponse {
+  evaluated_at?: string;
   inventory: {
-    total_listings: number;
-    synthetic_listings: number;
-    real_listings: number;
-    total_transactions: number;
-    total_market_observations: number;
-    quarantined_records_logged: number;
+    total_listings?: number;
+    synthetic_listings?: number;
+    real_listings?: number;
+    duplicate_listings_flagged?: number;
+    stale_listings_flagged?: number;
+    total_transactions?: number;
+    total_market_observations?: number;
+    asking_observations?: number;
+    registered_observations?: number;
+    quarantined_records_logged?: number;
+    inconsistent_records_detected?: number;
+    open_data_quality_anomalies?: number;
+    verified_official_sources?: number;
+    total_registered_sources?: number;
   };
+  freshness_summary?: {
+    latest_listing_event_at: string | null;
+    latest_listing_collected_at: string | null;
+    latest_transaction_date: string | null;
+    latest_observation_period: string | null;
+    latest_observation_collected_at: string | null;
+    cities_with_series: number;
+    total_cities: number;
+    fresh_series_cities: number;
+    stale_series_cities: number;
+  };
+  quality_scorecard?: {
+    overall_data_trust_score: number;
+    pipeline_hygiene_score: number;
+    trust_tier: string;
+    methodology_disclosure: string;
+    dimensions: Array<{
+      name: string;
+      score: number;
+      max_score: number;
+      formula: string;
+      detail: string;
+    }>;
+  };
+  quality_checks?: Array<{
+    check_id: string;
+    label: string;
+    entity: string;
+    violations: number;
+    total_evaluated: number;
+    pass_rate_pct: number;
+  }>;
+  indicator_attribution?: Array<{
+    measurement_type: string;
+    category: string;
+    record_count: number;
+    verified_count: number;
+    synthetic_count: number;
+    latest_observation_date: string | null;
+    latest_collection_timestamp: string | null;
+    source_attribution: string;
+    usage_boundary: string;
+  }>;
+  city_coverage?: Array<{
+    city_id: number;
+    city_name: string;
+    state_name: string;
+    region: string;
+    data_availability_status: string;
+    data_coverage_score: number;
+    localities_count: number;
+    verified_listings_count: number;
+    synthetic_listings_count: number;
+    transactions_count: number;
+    asking_months: number;
+    registered_months: number;
+    latest_observation_period: string | null;
+    freshness_status: string;
+    missing_dimensions: string[];
+  }>;
+  locality_coverage?: Array<{
+    locality_id: number;
+    locality_name: string;
+    city_name: string;
+    pin_code: string | null;
+    data_availability_status: string;
+    data_coverage_score: number;
+    listings_count: number;
+    transactions_count: number;
+    asking_months: number;
+    registered_months: number;
+    latest_observation_period: string | null;
+    freshness_status: string;
+    missing_dimensions: string[];
+  }>;
   sources: Array<{
     id: number;
     name: string;
@@ -21,18 +113,25 @@ interface DataHealthResponse {
     category: string;
     base_url: string;
     connection_status: string;
+    verification_status?: string;
+    expected_cadence_hours?: number;
+    freshness_status?: string;
+    source_attribution?: string;
     auth_required: boolean;
     is_configured: boolean;
     robots_respected: boolean;
     license_notes: string;
     last_checked_at: string | null;
+    last_success_at: string | null;
     last_error: string | null;
   }>;
   recent_ingestion_runs: Array<{
     id: number;
     source_name: string;
+    verification_status?: string;
     status: string;
     started_at: string;
+    completed_at?: string | null;
     records_fetched: number;
     records_accepted: number;
     records_quarantined: number;
@@ -49,80 +148,299 @@ interface DataHealthResponse {
   }>;
 }
 
+function verTone(status?: string): "emerald" | "amber" | "teal" | "slate" {
+  if (status === "verified_official") return "emerald";
+  if (status === "synthetic_baseline") return "amber";
+  if (status === "rss_syndicated") return "teal";
+  return "slate";
+}
+
+function connTone(status: string): "emerald" | "amber" | "rose" | "slate" {
+  if (status === "connected") return "emerald";
+  if (status === "demonstration_mode") return "amber";
+  if (status === "error" || status === "unreachable") return "rose";
+  return "slate";
+}
+
 export const DataReliabilityModule: React.FC<{ user: AuthUser | null }> = ({ user }) => {
   const [data, setData] = useState<DataHealthResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
 
-  const load = () => {
-    apiFetch<DataHealthResponse>("/system/data-health").then(setData).catch(() => {});
-  };
+  const [covTab, setCovTab] = useState<"cities" | "localities">("cities");
+  const [covSearch, setCovSearch] = useState("");
+  const [covStatus, setCovStatus] = useState("");
 
-  useEffect(load, []);
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await apiFetch<DataHealthResponse>("/system/data-health");
+      setData(res);
+    } catch (e) {
+      setError((e as Error).message || "Failed to load Data Trust & Provenance telemetry.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
 
   const triggerSync = async () => {
-    setSyncMsg("Running external connector health & RSS sync...");
+    setSyncMsg("Running external connector health checks & RSS sync...");
     try {
       await apiFetch("/system/sync", { method: "POST" });
-      setSyncMsg("Connector sync completed and logged in ingestion runs.");
-      load();
+      setSyncMsg("Connector sync completed and logged to Ingestion Runs.");
+      await load();
     } catch (e) {
       setSyncMsg(`Sync requires Analyst/Admin role: ${(e as Error).message}`);
     }
   };
 
-  if (!data) return <div className="text-xs text-slate-400 p-4">Loading data reliability telemetry...</div>;
+  const filteredCities = useMemo(() => {
+    const list = data?.city_coverage || [];
+    const q = covSearch.trim().toLowerCase();
+    return list.filter((c) => {
+      if (covStatus && c.data_availability_status !== covStatus) return false;
+      if (q && !c.city_name.toLowerCase().includes(q) && !c.state_name.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [data, covSearch, covStatus]);
+
+  const filteredLocalities = useMemo(() => {
+    const list = data?.locality_coverage || [];
+    const q = covSearch.trim().toLowerCase();
+    return list.filter((l) => {
+      if (covStatus && l.data_availability_status !== covStatus) return false;
+      if (
+        q &&
+        !l.locality_name.toLowerCase().includes(q) &&
+        !l.city_name.toLowerCase().includes(q) &&
+        !(l.pin_code || "").includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [data, covSearch, covStatus]);
+
+  if (loading && !data) {
+    return <div className="text-xs text-slate-400 p-4 animate-pulse">Loading Data Trust &amp; Provenance Centre...</div>;
+  }
+
+  if (error && !data) {
+    return (
+      <div role="alert" className="p-4 rounded-lg bg-rose-950/40 border border-rose-700 text-xs text-rose-200 flex items-center justify-between">
+        <span>{error}</span>
+        <button type="button" onClick={load} className="px-3 py-1 rounded bg-rose-800 hover:bg-rose-700 text-white">
+          Retry
+        </button>
+      </div>
+    );
+  }
+
+  if (!data) return null;
+
+  const inv = data.inventory || {};
+  const scorecard = data.quality_scorecard;
+  const checks = data.quality_checks || [];
+  const attribRows = data.indicator_attribution || [];
+  const sources = data.sources || [];
+  const quarantined = data.quarantined_records || [];
+  const runs = data.recent_ingestion_runs || [];
+  const freshness = data.freshness_summary;
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Header */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-slate-50">Data Reliability & Provenance</h1>
+          <h1 className="text-xl font-semibold text-slate-50">Data Trust &amp; Provenance Centre</h1>
           <p className="text-xs text-slate-400">
-            Honest external connector status, synthetic vs real record separation, and quarantined quality violations
+            Central Data Source Registry, verification separation, observation vs ingestion freshness, and quality methodology
           </p>
         </div>
-        <button
-          onClick={triggerSync}
-          disabled={!user || user.role === "viewer"}
-          className="px-3 py-1.5 rounded bg-teal-600 hover:bg-teal-500 disabled:opacity-40 text-xs font-medium text-white flex items-center gap-1.5"
-        >
-          <RefreshCw className="w-3.5 h-3.5" /> Sync Connectors
-        </button>
+        <div className="flex items-center gap-2">
+          <Badge
+            label={
+              (inv.verified_official_sources || 0) > 0
+                ? `${inv.verified_official_sources} VERIFIED OFFICIAL SOURCES`
+                : "DEMONSTRATION DATA ONLY (0 VERIFIED LIVE FEEDS)"
+            }
+            tone={(inv.verified_official_sources || 0) > 0 ? "emerald" : "amber"}
+          />
+          <button
+            type="button"
+            onClick={triggerSync}
+            disabled={!user || user.role === "viewer"}
+            className="px-3 py-1.5 rounded bg-teal-600 hover:bg-teal-500 disabled:opacity-40 text-xs font-medium text-white flex items-center gap-1.5"
+          >
+            <RefreshCw className="w-3.5 h-3.5" /> Sync Connectors
+          </button>
+        </div>
       </div>
 
-      {syncMsg && <div className="p-2.5 rounded bg-navy-900 border border-slate-800 text-xs text-teal-300">{syncMsg}</div>}
+      {syncMsg && (
+        <div className="p-2.5 rounded bg-navy-900 border border-teal-800/60 text-xs text-teal-300">{syncMsg}</div>
+      )}
 
+      {/* Top Trust & Inventory Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard title="Real Observed Listings" value={data.inventory.real_listings} subtitle="Verified live partner/public rows" />
-        <StatCard title="Synthetic Demo Listings" value={data.inventory.synthetic_listings} subtitle="Strictly labeled is_synthetic=true" />
-        <StatCard title="Registered Transactions" value={data.inventory.total_transactions} subtitle="Separated from asking prices" />
-        <StatCard title="Quarantined Records" value={data.inventory.quarantined_records_logged} subtitle="Rejected by pipeline validation" />
+        <StatCard
+          title="Overall Data Trust Score"
+          value={scorecard ? `${scorecard.overall_data_trust_score} / 100` : "—"}
+          subtitle={
+            scorecard
+              ? `Pipeline Hygiene: ${scorecard.pipeline_hygiene_score}% • Tier: ${scorecard.trust_tier.replace(/_/g, " ")}`
+              : "Auditable scoring"
+          }
+          icon={<ShieldCheck className="w-4 h-4" />}
+        />
+        <StatCard
+          title="Verified vs Synthetic Listings"
+          value={`${inv.real_listings ?? 0} / ${inv.synthetic_listings ?? 0}`}
+          subtitle="Verified live rows vs synthetic_demo baseline"
+          icon={<Database className="w-4 h-4" />}
+        />
+        <StatCard
+          title="Duplicates, Stale & Quarantined"
+          value={`${inv.duplicate_listings_flagged ?? 0} / ${inv.stale_listings_flagged ?? 0} / ${inv.quarantined_records_logged ?? 0}`}
+          subtitle={`Inconsistent rows flagged: ${inv.inconsistent_records_detected ?? 0}`}
+          icon={<AlertTriangle className="w-4 h-4" />}
+        />
+        <StatCard
+          title="Observation vs Ingestion Time"
+          value={freshness?.latest_observation_period || "—"}
+          subtitle={
+            freshness?.latest_observation_collected_at
+              ? `Ingested: ${new Date(freshness.latest_observation_collected_at).toLocaleDateString()}`
+              : "No observation ingestion logged"
+          }
+          icon={<Clock className="w-4 h-4" />}
+        />
       </div>
 
+      {/* Documented Scoring Methodology */}
+      {scorecard && (
+        <div className="bg-navy-900 border border-slate-800 rounded-lg p-4 space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-100">Transparent Data-Quality Scoring Methodology</h2>
+              <p className="text-[11px] text-slate-400">{scorecard.methodology_disclosure}</p>
+            </div>
+            <Badge label={`TRUST ${scorecard.overall_data_trust_score}/100`} tone="amber" />
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+            {scorecard.dimensions.map((d) => {
+              const pct = Math.min(100, Math.round((d.score / Math.max(1, d.max_score)) * 100));
+              return (
+                <div key={d.name} className="p-3 rounded bg-navy-950 border border-slate-800 space-y-1.5">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-medium text-slate-200 text-[11px]">{d.name}</span>
+                    <span className="font-mono text-teal-300 shrink-0">
+                      {d.score}/{d.max_score}
+                    </span>
+                  </div>
+                  <div className="h-1.5 rounded bg-slate-800 overflow-hidden">
+                    <div className="h-full bg-teal-500" style={{ width: `${pct}%` }} />
+                  </div>
+                  <div className="text-[10px] font-mono text-slate-500">{d.formula}</div>
+                  <div className="text-[11px] text-slate-400">{d.detail}</div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Measurement Separation & Source Attribution */}
+      {attribRows.length > 0 && (
+        <div className="bg-navy-900 border border-slate-800 rounded-lg p-4 space-y-3">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-100">
+              Measurement Separation &amp; Indicator Source Attribution
+            </h2>
+            <p className="text-[11px] text-slate-400">
+              Asking prices, registered transactions, official indices, ML valuation estimates, and time-series forecasts remain strictly separated
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th className="py-2 pr-3">Measurement Type</th>
+                  <th className="py-2 pr-3 text-right">Verified</th>
+                  <th className="py-2 pr-3 text-right">Synthetic</th>
+                  <th className="py-2 pr-3">Obs / Event Date</th>
+                  <th className="py-2 pr-3">Collected Time</th>
+                  <th className="py-2">Attribution &amp; Usage Boundary</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {attribRows.map((a) => (
+                  <tr key={a.category}>
+                    <td className="py-2.5 pr-3 font-medium text-slate-100">{a.measurement_type}</td>
+                    <td className="py-2.5 pr-3 text-right font-mono text-emerald-300">{a.verified_count}</td>
+                    <td className="py-2.5 pr-3 text-right font-mono text-amber-300">{a.synthetic_count}</td>
+                    <td className="py-2.5 pr-3 font-mono text-slate-300">{a.latest_observation_date || "—"}</td>
+                    <td className="py-2.5 pr-3 font-mono text-slate-400">
+                      {a.latest_collection_timestamp ? new Date(a.latest_collection_timestamp).toLocaleDateString() : "—"}
+                    </td>
+                    <td className="py-2.5 text-slate-300">
+                      <div>{a.source_attribution}</div>
+                      <div className="text-[11px] text-slate-500">{a.usage_boundary}</div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Central Data Source Registry */}
       <div className="bg-navy-900 border border-slate-800 rounded-lg p-4">
-        <h2 className="text-sm font-semibold text-slate-100 mb-3">External Source Connectors</h2>
+        <h2 className="text-sm font-semibold text-slate-100 mb-3">Central Data Source Registry</h2>
         <div className="overflow-x-auto">
           <table className="w-full text-xs text-left">
             <thead className="text-slate-400 border-b border-slate-800">
               <tr>
-                <th className="py-2 pr-3">Source</th>
-                <th className="py-2 pr-3">Status</th>
-                <th className="py-2 pr-3">Auth</th>
-                <th className="py-2">Notes / Diagnostics</th>
+                <th className="py-2 pr-3">Source &amp; Attribution</th>
+                <th className="py-2 pr-3">Connector Status</th>
+                <th className="py-2 pr-3">Verification</th>
+                <th className="py-2 pr-3">Freshness</th>
+                <th className="py-2 pr-3">Last Success</th>
+                <th className="py-2">Licensing / Diagnostics</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60">
-              {data.sources.map((s) => (
+              {sources.map((s) => (
                 <tr key={s.id}>
-                  <td className="py-2.5 pr-3 font-medium text-slate-200">{s.name}</td>
+                  <td className="py-2.5 pr-3">
+                    <div className="font-medium text-slate-200">{s.name}</div>
+                    <div className="text-[11px] text-slate-400">{s.source_attribution || s.category}</div>
+                  </td>
+                  <td className="py-2.5 pr-3">
+                    <Badge label={s.connection_status.toUpperCase()} tone={connTone(s.connection_status)} />
+                  </td>
                   <td className="py-2.5 pr-3">
                     <Badge
-                      label={s.connection_status.toUpperCase()}
-                      tone={s.connection_status === "connected" ? "emerald" : s.connection_status === "demonstration_mode" ? "amber" : "slate"}
+                      label={(s.verification_status || "unverified").toUpperCase()}
+                      tone={verTone(s.verification_status)}
                     />
                   </td>
-                  <td className="py-2.5 pr-3 text-slate-400">{s.auth_required ? "Key Required" : "Public / Adapter"}</td>
-                  <td className="py-2.5 text-slate-400">{s.last_error || s.license_notes}</td>
+                  <td className="py-2.5 pr-3 font-mono text-[11px] text-slate-300">
+                    {(s.freshness_status || "unknown").replace(/_/g, " ")}
+                  </td>
+                  <td className="py-2.5 pr-3 font-mono text-[11px] text-slate-400">
+                    {s.last_success_at ? new Date(s.last_success_at).toLocaleString() : "Never"}
+                  </td>
+                  <td className="py-2.5 text-slate-400">
+                    <div>{s.last_error || s.license_notes}</div>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -130,36 +448,200 @@ export const DataReliabilityModule: React.FC<{ user: AuthUser | null }> = ({ use
         </div>
       </div>
 
+      {/* City & Locality Coverage Matrix */}
+      <div className="bg-navy-900 border border-slate-800 rounded-lg p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-100">City-Wise &amp; Locality-Wise Coverage &amp; Missing Data</h2>
+            <p className="text-[11px] text-slate-400">
+              Honest coverage status across all {data.city_coverage?.length || 27} Indian cities and {data.locality_coverage?.length || 23} tracked localities
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <button
+              type="button"
+              onClick={() => setCovTab("cities")}
+              className={`px-2.5 py-1 rounded border ${
+                covTab === "cities" ? "bg-teal-600/20 border-teal-500 text-teal-200" : "bg-navy-950 border-slate-700 text-slate-400"
+              }`}
+            >
+              Cities ({data.city_coverage?.length || 0})
+            </button>
+            <button
+              type="button"
+              onClick={() => setCovTab("localities")}
+              className={`px-2.5 py-1 rounded border ${
+                covTab === "localities" ? "bg-teal-600/20 border-teal-500 text-teal-200" : "bg-navy-950 border-slate-700 text-slate-400"
+              }`}
+            >
+              Localities ({data.locality_coverage?.length || 0})
+            </button>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2 top-2" />
+              <input
+                type="text"
+                aria-label="Filter Coverage"
+                value={covSearch}
+                onChange={(e) => setCovSearch(e.target.value)}
+                placeholder="Search city, locality, PIN..."
+                className="bg-navy-950 border border-slate-700 rounded pl-7 pr-2.5 py-1 text-slate-100"
+              />
+            </div>
+            <select
+              aria-label="Filter Coverage Status"
+              value={covStatus}
+              onChange={(e) => setCovStatus(e.target.value)}
+              className="bg-navy-950 border border-slate-700 rounded px-2 py-1 text-slate-100"
+            >
+              <option value="">All Statuses</option>
+              <option value="demonstration_data_only">Demo Data Only</option>
+              <option value="partial_data_available">Partial Data</option>
+              <option value="data_collection_pending">Collection Pending</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto max-h-72 overflow-y-auto">
+          {covTab === "cities" ? (
+            <table className="w-full text-xs text-left">
+              <thead className="text-slate-400 border-b border-slate-800 sticky top-0 bg-navy-900">
+                <tr>
+                  <th className="py-2 pr-3">City / State</th>
+                  <th className="py-2 pr-3">Availability</th>
+                  <th className="py-2 pr-3 text-right">Asking / Reg Months</th>
+                  <th className="py-2 pr-3 text-right">Verified / Demo Listings</th>
+                  <th className="py-2 pr-3">Obs Date &amp; Freshness</th>
+                  <th className="py-2">Missing Indicators</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {filteredCities.map((c) => (
+                  <tr key={c.city_id}>
+                    <td className="py-2 pr-3 font-medium text-slate-200">
+                      {c.city_name} <span className="text-slate-500">({c.state_name})</span>
+                    </td>
+                    <td className="py-2 pr-3">
+                      <Badge
+                        label={c.data_availability_status.replace(/_/g, " ")}
+                        tone={c.data_availability_status === "demonstration_data_only" ? "amber" : "slate"}
+                      />
+                    </td>
+                    <td className="py-2 pr-3 text-right font-mono text-slate-300">
+                      {c.asking_months}m / {c.registered_months}m
+                    </td>
+                    <td className="py-2 pr-3 text-right font-mono text-slate-300">
+                      <span className="text-emerald-300">{c.verified_listings_count}</span> /{" "}
+                      <span className="text-amber-300">{c.synthetic_listings_count}</span>
+                    </td>
+                    <td className="py-2 pr-3 font-mono text-[11px] text-slate-400">
+                      {c.latest_observation_period || "—"} ({c.freshness_status})
+                    </td>
+                    <td className="py-2 text-[11px] text-slate-400">
+                      {c.missing_dimensions.slice(0, 3).join(", ")}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <table className="w-full text-xs text-left">
+              <thead className="text-slate-400 border-b border-slate-800 sticky top-0 bg-navy-900">
+                <tr>
+                  <th className="py-2 pr-3">Locality (City / PIN)</th>
+                  <th className="py-2 pr-3">Availability</th>
+                  <th className="py-2 pr-3 text-right">Asking / Reg Months</th>
+                  <th className="py-2 pr-3 text-right">Listings / Txns</th>
+                  <th className="py-2 pr-3">Latest Obs</th>
+                  <th className="py-2">Missing Indicators</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {filteredLocalities.map((l) => (
+                  <tr key={l.locality_id}>
+                    <td className="py-2 pr-3 font-medium text-slate-200">
+                      {l.locality_name} <span className="text-slate-500">({l.city_name}{l.pin_code ? ` • ${l.pin_code}` : ""})</span>
+                    </td>
+                    <td className="py-2 pr-3">
+                      <Badge label={l.data_availability_status.replace(/_/g, " ")} tone="amber" />
+                    </td>
+                    <td className="py-2 pr-3 text-right font-mono text-slate-300">
+                      {l.asking_months}m / {l.registered_months}m
+                    </td>
+                    <td className="py-2 pr-3 text-right font-mono text-slate-300">
+                      {l.listings_count} / {l.transactions_count}
+                    </td>
+                    <td className="py-2 pr-3 font-mono text-[11px] text-slate-400">
+                      {l.latest_observation_period || "—"} ({l.freshness_status})
+                    </td>
+                    <td className="py-2 text-[11px] text-slate-400">{l.missing_dimensions.join(", ")}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+
+      {/* Quality Checks, Quarantined Violations & Ingestion History */}
+      {checks.length > 0 && (
+        <div className="bg-navy-900 border border-slate-800 rounded-lg p-4 space-y-3">
+          <h2 className="text-sm font-semibold text-slate-100 flex items-center gap-1.5">
+            <CheckCircle2 className="w-4 h-4 text-teal-400" /> Automated Data-Quality Checks
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+            {checks.map((chk) => (
+              <div key={chk.check_id} className="p-3 rounded bg-navy-950 border border-slate-800 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-slate-200">{chk.label}</span>
+                  <span className="font-mono text-teal-300 shrink-0">{chk.pass_rate_pct}%</span>
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  {chk.entity} • Violations: <span className="font-mono text-amber-300">{chk.violations}</span> / {chk.total_evaluated}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="bg-navy-900 border border-slate-800 rounded-lg p-4">
           <h2 className="text-sm font-semibold text-slate-100 mb-3">Quarantined Records (Pipeline Quality Checks)</h2>
-          <div className="space-y-2 text-xs">
-            {data.quarantined_records.map((q) => (
-              <div key={q.id} className="p-2.5 rounded bg-navy-950 border border-slate-800">
-                <div className="flex justify-between">
-                  <span className="font-mono text-rose-300">{q.check_name}</span>
-                  <span className="text-slate-500">{q.record_ref}</span>
+          <div className="space-y-2 text-xs max-h-60 overflow-y-auto">
+            {quarantined.length === 0 ? (
+              <div className="text-slate-400">No quarantined records logged.</div>
+            ) : (
+              quarantined.map((q) => (
+                <div key={q.id} className="p-2.5 rounded bg-navy-950 border border-slate-800">
+                  <div className="flex justify-between">
+                    <span className="font-mono text-rose-300">{q.check_name}</span>
+                    <span className="text-slate-500">{q.record_ref}</span>
+                  </div>
+                  <div className="text-slate-300 mt-1">{q.details}</div>
                 </div>
-                <div className="text-slate-300 mt-1">{q.details}</div>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
 
         <div className="bg-navy-900 border border-slate-800 rounded-lg p-4">
           <h2 className="text-sm font-semibold text-slate-100 mb-3">Recent Ingestion Runs</h2>
-          <div className="space-y-2 text-xs">
-            {data.recent_ingestion_runs.map((r) => (
-              <div key={r.id} className="p-2.5 rounded bg-navy-950 border border-slate-800 flex justify-between gap-2">
-                <div>
-                  <div className="font-medium text-slate-200">{r.source_name}</div>
-                  <div className="text-[11px] text-slate-400">
-                    Fetched {r.records_fetched} • Accepted {r.records_accepted} • Quarantined {r.records_quarantined} • Deduped {r.records_deduplicated}
+          <div className="space-y-2 text-xs max-h-60 overflow-y-auto">
+            {runs.length === 0 ? (
+              <div className="text-slate-400">No ingestion runs recorded.</div>
+            ) : (
+              runs.map((r) => (
+                <div key={r.id} className="p-2.5 rounded bg-navy-950 border border-slate-800 flex justify-between gap-2">
+                  <div>
+                    <div className="font-medium text-slate-200">{r.source_name}</div>
+                    <div className="text-[11px] text-slate-400">
+                      Fetched {r.records_fetched} • Accepted {r.records_accepted} • Quarantined {r.records_quarantined} • Deduped {r.records_deduplicated}
+                    </div>
                   </div>
+                  <Badge label={r.status} tone={r.status === "completed" ? "emerald" : "slate"} />
                 </div>
-                <Badge label={r.status} tone={r.status === "completed" ? "emerald" : "slate"} />
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
       </div>

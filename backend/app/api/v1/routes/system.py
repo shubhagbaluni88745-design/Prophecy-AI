@@ -16,6 +16,7 @@ from backend.app.db.models import (
 )
 from backend.app.db.session import get_db
 from data_engine.pipeline.ingestion_service import run_connector_sync
+from data_engine.pipeline.trust_report import compute_data_trust_and_provenance_report
 from ml_engine.anomaly.detector import run_anomaly_detection
 from ml_engine.reliability.monitor import evaluate_model_drift_and_health
 from ml_engine.valuation.trainer import train_valuation_models
@@ -25,61 +26,30 @@ router = APIRouter(prefix="/system", tags=["System Health & Reliability"])
 
 @router.get("/data-health")
 def get_data_health(db: Session = Depends(get_db)):
-    sources = db.query(DataSource).order_by(DataSource.id.asc()).all()
+    trust_report = compute_data_trust_and_provenance_report(db)
     runs = (
         db.query(IngestionRun, DataSource)
         .join(DataSource, IngestionRun.source_id == DataSource.id)
         .order_by(desc(IngestionRun.started_at))
-        .limit(20)
+        .limit(25)
         .all()
     )
     quarantined = (
         db.query(DataQualityResult)
         .filter(DataQualityResult.status == "quarantined")
         .order_by(desc(DataQualityResult.created_at))
-        .limit(25)
+        .limit(30)
         .all()
     )
 
-    total_listings = db.query(func.count(PropertyListing.id)).scalar() or 0
-    synthetic_listings = db.query(func.count(PropertyListing.id)).filter(PropertyListing.is_synthetic.is_(True)).scalar() or 0
-    total_txns = db.query(func.count(Transaction.id)).scalar() or 0
-    total_obs = db.query(func.count(MarketObservation.id)).scalar() or 0
-
     return {
-        "inventory": {
-            "total_listings": total_listings,
-            "synthetic_listings": synthetic_listings,
-            "real_listings": total_listings - synthetic_listings,
-            "total_transactions": total_txns,
-            "total_market_observations": total_obs,
-            "quarantined_records_logged": db.query(func.count(DataQualityResult.id))
-            .filter(DataQualityResult.status == "quarantined")
-            .scalar()
-            or 0,
-        },
-        "sources": [
-            {
-                "id": s.id,
-                "name": s.name,
-                "slug": s.slug,
-                "category": s.category,
-                "base_url": s.base_url,
-                "connection_status": s.connection_status,
-                "auth_required": s.auth_required,
-                "is_configured": s.is_configured,
-                "robots_respected": s.robots_respected,
-                "license_notes": s.license_notes,
-                "last_checked_at": s.last_checked_at.isoformat() if s.last_checked_at else None,
-                "last_success_at": s.last_success_at.isoformat() if s.last_success_at else None,
-                "last_error": s.last_error,
-            }
-            for s in sources
-        ],
+        **trust_report,
         "recent_ingestion_runs": [
             {
                 "id": r.id,
                 "source_name": ds.name,
+                "source_slug": ds.slug,
+                "verification_status": ds.verification_status,
                 "status": r.status,
                 "started_at": r.started_at.isoformat(),
                 "completed_at": r.completed_at.isoformat() if r.completed_at else None,

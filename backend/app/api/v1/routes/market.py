@@ -358,8 +358,19 @@ def get_market_trends(
         for i in idx_q.order_by(MarketIndex.period_date.asc()).all()
     ]
 
+    latest_obs_period = max((o.period_date.isoformat() for o, _, _ in rows), default=None)
+    latest_collect_ts = max((o.collection_timestamp for o, _, _ in rows if o.collection_timestamp), default=None)
+
     sources = [
-        {"name": s.name, "slug": s.slug, "status": s.connection_status, "license_notes": s.license_notes}
+        {
+            "name": s.name,
+            "slug": s.slug,
+            "status": s.connection_status,
+            "verification_status": s.verification_status,
+            "source_attribution": s.source_attribution,
+            "last_success_at": s.last_success_at.isoformat() if s.last_success_at else None,
+            "license_notes": s.license_notes,
+        }
         for s in db.query(DataSource).all()
     ]
 
@@ -369,6 +380,11 @@ def get_market_trends(
             "city_id": city_id,
             "locality_id": locality_id,
             "property_category": property_category,
+        },
+        "freshness": {
+            "latest_observation_period": latest_obs_period,
+            "latest_collection_timestamp": latest_collect_ts.isoformat() if latest_collect_ts else None,
+            "months_available": len(series),
         },
         "series": series,
         "market_indices": indices,

@@ -14,6 +14,11 @@ import { Badge, OriginBadge } from "../components/Badge";
 import { GeoHierarchy } from "../types/api";
 
 interface TrendsResponse {
+  freshness?: {
+    latest_observation_period: string | null;
+    latest_collection_timestamp: string | null;
+    months_available: number;
+  };
   series: Array<{
     period_date: string;
     asking_median_psf_inr: number | null;
@@ -23,7 +28,15 @@ interface TrendsResponse {
     data_origin: string;
     is_synthetic: boolean;
   }>;
-  sources: Array<{ name: string; slug: string; status: string; license_notes: string }>;
+  sources: Array<{
+    name: string;
+    slug: string;
+    status: string;
+    verification_status?: string;
+    source_attribution?: string;
+    last_success_at?: string | null;
+    license_notes: string;
+  }>;
 }
 
 interface CompareResponse {
@@ -49,6 +62,7 @@ export const MarketIntelligenceModule: React.FC<{ geo: GeoHierarchy | null }> = 
   const [category, setCategory] = useState<string>("apartment");
   const [trends, setTrends] = useState<TrendsResponse | null>(null);
   const [comparison, setComparison] = useState<CompareResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const cities = (geo?.cities || []).filter((c) => !stateId || c.state_id === Number(stateId));
   const localities = (geo?.localities || []).filter((l) => !cityId || l.city_id === Number(cityId));
@@ -64,11 +78,14 @@ export const MarketIntelligenceModule: React.FC<{ geo: GeoHierarchy | null }> = 
   }, [geo, cityId]);
 
   useEffect(() => {
+    setError(null);
     const params = new URLSearchParams({ property_category: category });
     if (stateId) params.set("state_id", stateId);
     if (cityId) params.set("city_id", cityId);
     if (localityId) params.set("locality_id", localityId);
-    apiFetch<TrendsResponse>(`/market/trends?${params.toString()}`).then(setTrends).catch(() => {});
+    apiFetch<TrendsResponse>(`/market/trends?${params.toString()}`)
+      .then(setTrends)
+      .catch((e) => setError((e as Error).message || "Failed to load market trends."));
   }, [stateId, cityId, localityId, category]);
 
   useEffect(() => {
@@ -76,7 +93,9 @@ export const MarketIntelligenceModule: React.FC<{ geo: GeoHierarchy | null }> = 
     if (ids.length > 0) {
       const p = new URLSearchParams({ property_category: category });
       ids.forEach((id) => p.append("locality_ids", id));
-      apiFetch<CompareResponse>(`/market/compare?${p.toString()}`).then(setComparison).catch(() => {});
+      apiFetch<CompareResponse>(`/market/compare?${p.toString()}`)
+        .then(setComparison)
+        .catch((e) => setError((e as Error).message || "Failed to load comparison metrics."));
     } else {
       setComparison(null);
     }
@@ -89,10 +108,22 @@ export const MarketIntelligenceModule: React.FC<{ geo: GeoHierarchy | null }> = 
           <h1 className="text-xl font-semibold text-slate-50">Market Intelligence</h1>
           <p className="text-xs text-slate-400">
             Separate tracking of asking listing prices, registered transaction prices, and source provenance
+            {trends?.freshness?.latest_observation_period
+              ? ` • Observation period: ${trends.freshness.latest_observation_period} (${trends.freshness.months_available}m)`
+              : ""}
+            {trends?.freshness?.latest_collection_timestamp
+              ? ` • Collected: ${new Date(trends.freshness.latest_collection_timestamp).toLocaleDateString()}`
+              : ""}
           </p>
         </div>
         <OriginBadge origin={trends?.series[0]?.data_origin || "synthetic_demo"} isSynthetic={trends?.series[0]?.is_synthetic ?? true} />
       </div>
+
+      {error && (
+        <div role="alert" className="p-3 rounded-lg bg-rose-950/40 border border-rose-700 text-xs text-rose-200">
+          {error}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 bg-navy-900 border border-slate-800 rounded-lg p-4">
         <div>
@@ -223,14 +254,28 @@ export const MarketIntelligenceModule: React.FC<{ geo: GeoHierarchy | null }> = 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {(trends?.sources || []).map((s) => (
             <div key={s.slug} className="p-3 rounded bg-navy-950/70 border border-slate-800 text-xs">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="font-medium text-slate-200">{s.name}</span>
-                <Badge
-                  label={s.status.toUpperCase()}
-                  tone={s.status === "connected" ? "emerald" : s.status === "demonstration_mode" ? "amber" : "slate"}
-                />
+                <div className="flex items-center gap-1.5">
+                  {s.verification_status && (
+                    <Badge
+                      label={s.verification_status.toUpperCase()}
+                      tone={s.verification_status === "verified_official" ? "emerald" : s.verification_status === "synthetic_baseline" ? "amber" : "slate"}
+                    />
+                  )}
+                  <Badge
+                    label={s.status.toUpperCase()}
+                    tone={s.status === "connected" ? "emerald" : s.status === "demonstration_mode" ? "amber" : "slate"}
+                  />
+                </div>
               </div>
+              {s.source_attribution && <p className="text-slate-300 mt-1">{s.source_attribution}</p>}
               <p className="text-slate-400 mt-1">{s.license_notes}</p>
+              {s.last_success_at && (
+                <div className="text-[11px] font-mono text-slate-500 mt-1">
+                  Last update: {new Date(s.last_success_at).toLocaleString()}
+                </div>
+              )}
             </div>
           ))}
         </div>

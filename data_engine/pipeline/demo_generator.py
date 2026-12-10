@@ -124,8 +124,18 @@ def seed_geography_and_sources(db: Session) -> Dict[str, int]:
 
     # Register honest external connectors
     now = datetime.now(timezone.utc)
+    cadence_map = {
+        "rbi_dbie": (720, "adapter_pending", "Reserve Bank of India (DBIE) Statistical Portal"),
+        "nhb_residex": (720, "adapter_pending", "National Housing Bank (NHB) RESIDEX"),
+        "up_rera": (168, "adapter_pending", "Uttar Pradesh Real Estate Regulatory Authority (UP RERA)"),
+        "mospi": (720, "adapter_pending", "Ministry of Statistics & Programme Implementation (MOSPI)"),
+        "data_gov_in": (24, "unverified", "Open Government Data Platform India (data.gov.in)"),
+        "licensed_listings_api": (24, "unverified", "Commercial Licensed Real Estate Listings Partner API"),
+        "india_real_estate_rss": (6, "rss_syndicated", "Economic Times / LiveMint Syndicated RSS Feeds"),
+    }
     for conn in ALL_CONNECTORS:
         health = conn.check_health()
+        cadence_h, ver_status, attrib = cadence_map.get(conn.slug, (24, "unverified", conn.name))
         ds = db.query(DataSource).filter(DataSource.slug == conn.slug).first()
         if not ds:
             ds = DataSource(
@@ -135,6 +145,9 @@ def seed_geography_and_sources(db: Session) -> Dict[str, int]:
                 base_url=conn.base_url,
                 connector_type="external_api_or_adapter",
                 connection_status=health.connection_status,
+                verification_status=ver_status,
+                expected_cadence_hours=cadence_h,
+                source_attribution=attrib,
                 auth_required=conn.auth_required,
                 is_configured=health.connection_status in {"connected", "configured_ready"},
                 robots_respected=True,
@@ -143,6 +156,12 @@ def seed_geography_and_sources(db: Session) -> Dict[str, int]:
                 last_error=health.error_message,
             )
             db.add(ds)
+        else:
+            if ds.verification_status == "unverified" and ver_status != "unverified":
+                ds.verification_status = ver_status
+            ds.expected_cadence_hours = cadence_h
+            if not ds.source_attribution:
+                ds.source_attribution = attrib
 
     # Register clearly labeled synthetic demonstration source
     demo_src = db.query(DataSource).filter(DataSource.slug == "synthetic_demo_engine").first()
@@ -154,6 +173,9 @@ def seed_geography_and_sources(db: Session) -> Dict[str, int]:
             base_url="internal://synthetic-demo",
             connector_type="synthetic_generator",
             connection_status="demonstration_mode",
+            verification_status="synthetic_baseline",
+            expected_cadence_hours=24,
+            source_attribution="PROPHECY Internal Synthetic Demonstration Generator (non-live test data)",
             auth_required=False,
             is_configured=True,
             robots_respected=True,
@@ -165,6 +187,10 @@ def seed_geography_and_sources(db: Session) -> Dict[str, int]:
             last_success_at=now,
         )
         db.add(demo_src)
+    else:
+        demo_src.verification_status = "synthetic_baseline"
+        if not demo_src.source_attribution:
+            demo_src.source_attribution = "PROPHECY Internal Synthetic Demonstration Generator (non-live test data)"
 
     # Seed initial users (admin, analyst, viewer) if none exist
     if db.query(User).count() == 0:

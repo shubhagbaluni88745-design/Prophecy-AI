@@ -1,0 +1,200 @@
+import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { DataReliabilityModule } from "./DataReliabilityModule";
+import type { AuthUser } from "../types/api";
+
+const mockAdmin: AuthUser = {
+  id: 1,
+  email: "admin@prophecy.ai",
+  full_name: "Admin",
+  role: "admin",
+};
+
+const mockDataHealth = {
+  evaluated_at: "2026-12-10T10:00:00Z",
+  inventory: {
+    total_listings: 955,
+    synthetic_listings: 955,
+    real_listings: 0,
+    duplicate_listings_flagged: 8,
+    stale_listings_flagged: 4,
+    total_transactions: 450,
+    total_market_observations: 3320,
+    quarantined_records_logged: 3,
+    inconsistent_records_detected: 0,
+    verified_official_sources: 0,
+    total_registered_sources: 8,
+  },
+  freshness_summary: {
+    latest_observation_period: "2026-12-01",
+    latest_observation_collected_at: "2026-12-10T09:00:00Z",
+    cities_with_series: 8,
+    total_cities: 27,
+    fresh_series_cities: 8,
+    stale_series_cities: 0,
+  },
+  quality_scorecard: {
+    overall_data_trust_score: 48.2,
+    pipeline_hygiene_score: 88.5,
+    trust_tier: "demonstration_and_partial",
+    methodology_disclosure: "Synthetic demonstration baselines receive 0/30 on Verification Integrity by policy.",
+    dimensions: [
+      {
+        name: "Verification Integrity (Non-Synthetic Share)",
+        score: 0.0,
+        max_score: 30.0,
+        formula: "30 * (verified / total)",
+        detail: "0 verified vs 4725 total",
+      },
+    ],
+  },
+  quality_checks: [
+    {
+      check_id: "duplicate_listing_detector",
+      label: "Exact-Hash & Near-Duplicate Listing Suppression",
+      entity: "PropertyListing",
+      violations: 8,
+      total_evaluated: 955,
+      pass_rate_pct: 99.16,
+    },
+  ],
+  indicator_attribution: [
+    {
+      measurement_type: "Asking Listing Prices",
+      category: "asking_prices",
+      record_count: 2600,
+      verified_count: 0,
+      synthetic_count: 2600,
+      latest_observation_date: "2026-12-01",
+      latest_collection_timestamp: "2026-12-10T09:00:00Z",
+      source_attribution: "PROPHECY Synthetic Demonstration Generator",
+      usage_boundary: "Reflects asking levels only.",
+    },
+  ],
+  city_coverage: [
+    {
+      city_id: 2,
+      city_name: "Noida",
+      state_name: "Uttar Pradesh",
+      region: "Delhi NCR",
+      data_availability_status: "demonstration_data_only",
+      data_coverage_score: 0.9,
+      localities_count: 4,
+      verified_listings_count: 0,
+      synthetic_listings_count: 190,
+      transactions_count: 90,
+      asking_months: 42,
+      registered_months: 42,
+      latest_observation_period: "2026-12-01",
+      freshness_status: "fresh",
+      missing_dimensions: ["verified_live_listings", "verified_rental_yield"],
+    },
+    {
+      city_id: 22,
+      city_name: "Kochi",
+      state_name: "Kerala",
+      region: "South",
+      data_availability_status: "data_collection_pending",
+      data_coverage_score: 0.0,
+      localities_count: 0,
+      verified_listings_count: 0,
+      synthetic_listings_count: 0,
+      transactions_count: 0,
+      asking_months: 0,
+      registered_months: 0,
+      latest_observation_period: null,
+      freshness_status: "no_observations",
+      missing_dimensions: ["verified_live_listings", "asking_price_history"],
+    },
+  ],
+  locality_coverage: [
+    {
+      locality_id: 10,
+      locality_name: "Sector 62",
+      city_name: "Noida",
+      pin_code: "201309",
+      data_availability_status: "demonstration_data_only",
+      data_coverage_score: 0.9,
+      listings_count: 45,
+      transactions_count: 22,
+      asking_months: 42,
+      registered_months: 42,
+      latest_observation_period: "2026-12-01",
+      freshness_status: "fresh",
+      missing_dimensions: ["verified_live_feed"],
+    },
+  ],
+  sources: [
+    {
+      id: 1,
+      name: "NHB RESIDEX Housing Price Index",
+      slug: "nhb_residex",
+      category: "official_housing_index",
+      base_url: "https://residex.nhbonline.org.in/",
+      connection_status: "adapter_only",
+      verification_status: "adapter_pending",
+      expected_cadence_hours: 720,
+      freshness_status: "never_ingested",
+      source_attribution: "National Housing Bank",
+      auth_required: false,
+      is_configured: false,
+      robots_respected: true,
+      license_notes: "Quarterly official bulletins.",
+      last_checked_at: "2026-12-10T09:00:00Z",
+      last_success_at: null,
+      last_error: "No REST API.",
+    },
+  ],
+  recent_ingestion_runs: [],
+  quarantined_records: [],
+};
+
+describe("DataReliabilityModule Phase 1", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("renders Trust Scorecard, Measurement Attribution, Source Registry, and City/Locality filters", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve({ ok: true, json: async () => mockDataHealth } as Response))
+    );
+
+    render(<DataReliabilityModule user={mockAdmin} />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Data Trust & Provenance Centre/i)).toBeInTheDocument();
+    });
+
+    expect(screen.getByText(/DEMONSTRATION DATA ONLY \(0 VERIFIED LIVE FEEDS\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/48.2 \/ 100/)).toBeInTheDocument();
+    expect(screen.getByText("ADAPTER_PENDING")).toBeInTheDocument();
+    expect(screen.getByText("Asking Listing Prices")).toBeInTheDocument();
+    expect(screen.getByText(/Noida/)).toBeInTheDocument();
+
+    // Filter cities by search
+    const searchInput = screen.getByLabelText("Filter Coverage");
+    fireEvent.change(searchInput, { target: { value: "Kochi" } });
+    expect(screen.getByText(/Kochi/)).toBeInTheDocument();
+    expect(screen.queryByText("42m / 42m")).not.toBeInTheDocument();
+
+    // Switch to Localities tab
+    fireEvent.change(searchInput, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: /Localities \(1\)/i }));
+    expect(screen.getByText(/Sector 62/)).toBeInTheDocument();
+  });
+
+  it("shows error banner with retry button on failure", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve({ ok: false, status: 500, json: async () => ({ detail: "Telemetry outage" }) } as Response))
+    );
+
+    render(<DataReliabilityModule user={mockAdmin} />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(/Telemetry outage/i);
+      expect(screen.getByRole("button", { name: /Retry/i })).toBeInTheDocument();
+    });
+  });
+});

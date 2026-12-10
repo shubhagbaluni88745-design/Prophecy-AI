@@ -227,6 +227,7 @@ export const OverviewModule: React.FC = () => {
               <thead className="text-slate-400 border-b border-slate-800">
                 <tr>
                   <th className="py-2 pr-2">Locality</th>
+                  <th className="py-2 pr-2">Period</th>
                   <th className="py-2 pr-2">Type</th>
                   <th className="py-2 pr-2 text-right">Median</th>
                   <th className="py-2 pr-2 text-right">YoY</th>
@@ -237,6 +238,7 @@ export const OverviewModule: React.FC = () => {
                 {data.recent_observations.slice(0, 8).map((o) => (
                   <tr key={o.id}>
                     <td className="py-2 pr-2 font-medium text-slate-200">{o.locality}, {o.city}</td>
+                    <td className="py-2 pr-2 font-mono text-slate-400">{o.period_date}</td>
                     <td className="py-2 pr-2 text-slate-400">{o.observation_type.replace("_", " ")}</td>
                     <td className="py-2 pr-2 text-right font-mono tabular-nums text-slate-100">{formatPSF(o.median_price_sqft_inr)}</td>
                     <td className="py-2 pr-2 text-right font-mono tabular-nums text-teal-300">
