@@ -1,6 +1,7 @@
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import Response
 from sqlalchemy import desc, func
 from sqlalchemy.orm import Session
 
@@ -18,6 +19,7 @@ from backend.app.db.models import (
 )
 from backend.app.db.session import get_db
 from backend.app.schemas.api import AnomalyStatusUpdate
+from data_engine.geography.inventory import build_location_inventory, export_missing_data_csv
 from data_engine.pipeline.ingestion_service import run_connector_sync
 from data_engine.pipeline.trust_report import compute_data_trust_and_provenance_report
 from ml_engine.anomaly.detector import run_anomaly_detection
@@ -212,3 +214,19 @@ def get_audit_logs(
             for a in rows
         ]
     }
+
+
+@router.get("/location-inventory")
+def get_location_inventory(
+    format: str = Query(default="json", pattern="^(json|csv)$"),
+    db: Session = Depends(get_db),
+):
+    report = build_location_inventory(db)
+    if format == "csv":
+        csv_body = export_missing_data_csv(report)
+        return Response(
+            content=csv_body,
+            media_type="text/csv",
+            headers={"Content-Disposition": "attachment; filename=prophecy_missing_data_report.csv"},
+        )
+    return report

@@ -454,10 +454,17 @@ export const DataReliabilityModule: React.FC<{ user: AuthUser | null }> = ({ use
           <div>
             <h2 className="text-sm font-semibold text-slate-100">City-Wise &amp; Locality-Wise Coverage &amp; Missing Data</h2>
             <p className="text-[11px] text-slate-400">
-              Honest coverage status across all {data.city_coverage?.length || 27} Indian cities and {data.locality_coverage?.length || 23} tracked localities
+              Honest coverage status across all {data.city_coverage?.length || 0} tracked Indian cities and {data.locality_coverage?.length || 0} tracked localities
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs">
+            <a
+              href="/api/v1/system/location-inventory?format=csv"
+              download="prophecy_missing_data_report.csv"
+              className="px-2.5 py-1 rounded border border-teal-500/40 bg-teal-600/15 text-teal-200 hover:bg-teal-600/25"
+            >
+              Export Missing-Data CSV
+            </a>
             <button
               type="button"
               onClick={() => setCovTab("cities")}

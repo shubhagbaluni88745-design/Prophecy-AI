@@ -305,7 +305,7 @@ export const MarketSurveillanceModule: React.FC<{ user: AuthUser | null; geo?: G
             onChange={(e) => handleCityChange(e.target.value)}
             className="bg-navy-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100"
           >
-            <option value="">All Cities ({cities.length || 27})</option>
+            <option value="">All Cities ({cities.length})</option>
             {cities.map((c) => (
               <option key={c.id} value={String(c.id)}>
                 {c.name} ({c.data_availability_status.replace(/_/g, " ")})

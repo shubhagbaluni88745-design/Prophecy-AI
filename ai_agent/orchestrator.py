@@ -728,12 +728,12 @@ def run_agent_query(
         intent = "city_locality_search"
         search_q = active_cities[0] if active_cities else (active_locs[0] if active_locs else None)
         st, res = execute_controlled_tool(
-            db, "search_cities_and_localities", {"query": search_q, "limit": 27}
+            db, "search_cities_and_localities", {"query": search_q, "limit": 100}
         )
         tools_trace.append(
             ToolCallTrace(
                 tool_name="search_cities_and_localities",
-                arguments={"query": search_q, "limit": 27},
+                arguments={"query": search_q, "limit": 100},
                 status=st,
                 summary=f"Found {len(res.get('matching_cities', []))} cities and {len(res.get('matching_localities', []))} localities.",
             )
@@ -930,14 +930,15 @@ def run_agent_query(
 
         if not loc_arg and not city_arg:
             st_cov, cov_res = execute_controlled_tool(
-                db, "search_cities_and_localities", {"limit": 27}
+                db, "search_cities_and_localities", {"limit": 100}
             )
+            total_tracked = cov_res.get("platform_city_totals", {}).get("total_cities", 0)
             tools_trace.append(
                 ToolCallTrace(
                     tool_name="search_cities_and_localities",
-                    arguments={"limit": 27},
+                    arguments={"limit": 100},
                     status=st_cov,
-                    summary="Checked forecast coverage across 27 cities.",
+                    summary=f"Checked forecast coverage across {total_tracked} tracked Indian cities.",
                 )
             )
             tool_outputs["coverage"] = cov_res

@@ -77,6 +77,9 @@ def tool_search_cities_and_localities(
             | State.name.ilike(f"%{validated.query}%")
             | City.region.ilike(f"%{validated.query}%")
             | City.city_group.ilike(f"%{validated.query}%")
+            | City.district_name.ilike(f"%{validated.query}%")
+            | City.metropolitan_region.ilike(f"%{validated.query}%")
+            | State.capital.ilike(f"%{validated.query}%")
         )
     city_rows = (
         city_q.order_by(City.is_pilot.desc(), City.data_coverage_score.desc(), City.name.asc())
@@ -725,7 +728,7 @@ def tool_generate_market_report(db: Session, city_name: str = "Noida") -> Dict[s
             "found": False,
             "report_geography": validated.city_name,
             "generated_at": datetime.now(timezone.utc).isoformat(),
-            "message": f"City '{validated.city_name}' is not present in the 27-city Indian geography registry.",
+            "message": f"City '{validated.city_name}' is not present in the Indian national geography registry.",
         }
 
     obs = tool_retrieve_market_observations(db, city_name=city.name, limit=8)
@@ -960,7 +963,7 @@ TOOL_REGISTRY: Dict[str, Tuple[Type[BaseModel], Callable[..., Dict[str, Any]], s
     "search_cities_and_localities": (
         CityLocalitySearchInput,
         tool_search_cities_and_localities,
-        "Search Indian states, 27 tracked cities, localities, or PIN codes and inspect data availability.",
+        "Search Indian states & Union Territories, tracked urban centres, localities, or PIN codes and inspect data availability.",
     ),
     "retrieve_market_observations": (
         MarketObservationsInput,

@@ -30,9 +30,33 @@ class State(Base):
     name: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
     code: Mapped[str] = mapped_column(String(16), unique=True, nullable=False)
     region: Mapped[str] = mapped_column(String(64), nullable=False)
+    is_union_territory: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    lgd_code: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    census_2011_code: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    capital: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    census_2011_population: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    source_attribution: Mapped[str] = mapped_column(String(240), default="LGD / Census of India 2011", server_default="LGD / Census of India 2011")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
+    districts: Mapped[list["District"]] = relationship(back_populates="state", cascade="all, delete-orphan")
     cities: Mapped[list["City"]] = relationship(back_populates="state", cascade="all, delete-orphan")
+
+
+class District(Base):
+    __tablename__ = "districts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    state_id: Mapped[int] = mapped_column(ForeignKey("states.id", ondelete="CASCADE"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
+    lgd_code: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    census_2011_code: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    headquarters: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    state: Mapped["State"] = relationship(back_populates="districts")
+    cities: Mapped[list["City"]] = relationship(back_populates="district")
+
+    __table_args__ = (UniqueConstraint("state_id", "name", name="uq_district_state_name"),)
 
 
 class City(Base):
@@ -40,7 +64,18 @@ class City(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     state_id: Mapped[int] = mapped_column(ForeignKey("states.id", ondelete="CASCADE"), nullable=False, index=True)
+    district_id: Mapped[Optional[int]] = mapped_column(ForeignKey("districts.id", ondelete="SET NULL"), nullable=True, index=True)
     name: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
+    district_name: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    metropolitan_region: Mapped[Optional[str]] = mapped_column(String(140), nullable=True)
+    alternative_names: Mapped[Optional[list[str]]] = mapped_column(JSON, default=list)
+    lgd_code: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    urban_classification: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    census_population: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    census_population_year: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    nhb_residex_covered: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    rbi_hpi_covered: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    smart_city: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     region: Mapped[str] = mapped_column(String(64), default="North", server_default="North", index=True)
     city_group: Mapped[str] = mapped_column(String(32), default="group_c_tier2", server_default="group_c_tier2")
     tier: Mapped[str] = mapped_column(String(32), default="Tier-1")
@@ -48,13 +83,17 @@ class City(Base):
     longitude: Mapped[float] = mapped_column(Float, nullable=False)
     data_availability_status: Mapped[str] = mapped_column(String(48), default="data_collection_pending")
     data_coverage_score: Mapped[float] = mapped_column(Float, default=0.0)
+    real_data_coverage_score: Mapped[float] = mapped_column(Float, default=0.0, server_default="0.0")
     forecast_available: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     last_data_update_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_verified_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    source_attribution: Mapped[str] = mapped_column(String(240), default="LGD / Census of India 2011 / MoHUA", server_default="LGD / Census of India 2011 / MoHUA")
     boundary_geojson: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSON, nullable=True)
     is_pilot: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     state: Mapped["State"] = relationship(back_populates="cities")
+    district: Mapped[Optional["District"]] = relationship(back_populates="cities")
     localities: Mapped[list["Locality"]] = relationship(back_populates="city", cascade="all, delete-orphan")
 
     __table_args__ = (UniqueConstraint("state_id", "name", name="uq_city_state_name"),)
@@ -68,6 +107,7 @@ class Locality(Base):
     name: Mapped[str] = mapped_column(String(160), nullable=False, index=True)
     pin_code: Mapped[Optional[str]] = mapped_column(String(12), nullable=True, index=True)
     zone: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    urban_area_name: Mapped[Optional[str]] = mapped_column(String(140), nullable=True)
     latitude: Mapped[float] = mapped_column(Float, nullable=False)
     longitude: Mapped[float] = mapped_column(Float, nullable=False)
     geom_wkt: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
@@ -75,6 +115,7 @@ class Locality(Base):
     data_availability_status: Mapped[str] = mapped_column(String(48), default="demonstration_data_only")
     data_coverage_score: Mapped[float] = mapped_column(Float, default=0.0)
     median_price_sqft_inr: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    source_attribution: Mapped[Optional[str]] = mapped_column(String(240), nullable=True)
     last_data_update_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 

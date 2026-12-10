@@ -44,7 +44,7 @@ class CityLocalitySearchInput(BaseModel):
     query: Optional[str] = Field(default=None, max_length=120)
     city_name: Optional[str] = Field(default=None, max_length=80)
     state_name: Optional[str] = Field(default=None, max_length=80)
-    limit: int = Field(default=15, ge=1, le=30)
+    limit: int = Field(default=15, ge=1, le=120)
 
 
 class MarketObservationsInput(BaseModel):

@@ -1,5 +1,7 @@
 from typing import Any, Dict, List
 
+from data_engine.geography.national_catalog import INDIA_NATIONAL_CITIES, INDIA_STATES_AND_UTS
+
 DATA_AVAILABILITY_STATUSES = (
     "verified_data_available",
     "partial_data_available",
@@ -8,64 +10,39 @@ DATA_AVAILABILITY_STATUSES = (
     "forecast_unavailable",
 )
 
-INDIA_STATES: List[Dict[str, str]] = [
-    {"name": "Delhi (NCT)", "code": "DL", "region": "North"},
-    {"name": "Uttar Pradesh", "code": "UP", "region": "North"},
-    {"name": "Haryana", "code": "HR", "region": "North"},
-    {"name": "Maharashtra", "code": "MH", "region": "West"},
-    {"name": "Karnataka", "code": "KA", "region": "South"},
-    {"name": "Telangana", "code": "TS", "region": "South"},
-    {"name": "Tamil Nadu", "code": "TN", "region": "South"},
-    {"name": "Rajasthan", "code": "RJ", "region": "North"},
-    {"name": "West Bengal", "code": "WB", "region": "East"},
-    {"name": "Gujarat", "code": "GJ", "region": "West"},
-    {"name": "Chandigarh", "code": "CH", "region": "North"},
-    {"name": "Madhya Pradesh", "code": "MP", "region": "Central"},
-    {"name": "Kerala", "code": "KL", "region": "South"},
-    {"name": "Odisha", "code": "OR", "region": "East"},
-    {"name": "Andhra Pradesh", "code": "AP", "region": "South"},
-    {"name": "Uttarakhand", "code": "UK", "region": "North"},
-]
+# Backwards-compatible canonical aliases pointing to the expanded 36-State/UT national dataset
+INDIA_STATES: List[Dict[str, Any]] = INDIA_STATES_AND_UTS
 
-# Real-world city centroid coordinates across India (27 cities across Groups A, B, C).
-# Statuses honestly distinguish demonstration/partial coverage from pending data collection.
+# Full national catalogue of Indian statutory urban centres, State/UT capitals, Million+ UAs & Smart Cities
 INDIA_CITIES: List[Dict[str, Any]] = [
-    # Group A — Delhi NCR (7 cities)
-    {"state_code": "DL", "name": "Delhi", "region": "North", "city_group": "group_a_ncr", "tier": "Tier-1", "lat": 28.6139, "lon": 77.2090, "is_pilot": True, "status": "demonstration_data_only", "forecast_available": True, "coverage": 0.85},
-    {"state_code": "UP", "name": "Noida", "region": "North", "city_group": "group_a_ncr", "tier": "Tier-1", "lat": 28.5355, "lon": 77.3910, "is_pilot": True, "status": "demonstration_data_only", "forecast_available": True, "coverage": 0.84},
-    {"state_code": "UP", "name": "Greater Noida", "region": "North", "city_group": "group_a_ncr", "tier": "Tier-2", "lat": 28.4744, "lon": 77.5040, "is_pilot": True, "status": "demonstration_data_only", "forecast_available": True, "coverage": 0.78},
-    {"state_code": "UP", "name": "Ghaziabad", "region": "North", "city_group": "group_a_ncr", "tier": "Tier-2", "lat": 28.6692, "lon": 77.4538, "is_pilot": True, "status": "demonstration_data_only", "forecast_available": True, "coverage": 0.76},
-    {"state_code": "HR", "name": "Gurugram", "region": "North", "city_group": "group_a_ncr", "tier": "Tier-1", "lat": 28.4595, "lon": 77.0266, "is_pilot": True, "status": "demonstration_data_only", "forecast_available": True, "coverage": 0.86},
-    {"state_code": "HR", "name": "Faridabad", "region": "North", "city_group": "group_a_ncr", "tier": "Tier-2", "lat": 28.4089, "lon": 77.3178, "is_pilot": False, "status": "data_collection_pending", "forecast_available": False, "coverage": 0.0},
-    {"state_code": "UP", "name": "Meerut", "region": "North", "city_group": "group_a_ncr", "tier": "Tier-2", "lat": 28.9845, "lon": 77.7064, "is_pilot": False, "status": "data_collection_pending", "forecast_available": False, "coverage": 0.0},
-
-    # Group B — Major Metropolitan Cities (8 cities)
-    {"state_code": "MH", "name": "Mumbai", "region": "West", "city_group": "group_b_metro", "tier": "Tier-1", "lat": 19.0760, "lon": 72.8777, "is_pilot": False, "status": "partial_data_available", "forecast_available": False, "coverage": 0.30},
-    {"state_code": "MH", "name": "Pune", "region": "West", "city_group": "group_b_metro", "tier": "Tier-1", "lat": 18.5204, "lon": 73.8567, "is_pilot": False, "status": "partial_data_available", "forecast_available": False, "coverage": 0.25},
-    {"state_code": "KA", "name": "Bengaluru", "region": "South", "city_group": "group_b_metro", "tier": "Tier-1", "lat": 12.9716, "lon": 77.5946, "is_pilot": False, "status": "partial_data_available", "forecast_available": False, "coverage": 0.25},
-    {"state_code": "TS", "name": "Hyderabad", "region": "South", "city_group": "group_b_metro", "tier": "Tier-1", "lat": 17.3850, "lon": 78.4867, "is_pilot": False, "status": "data_collection_pending", "forecast_available": False, "coverage": 0.0},
-    {"state_code": "TN", "name": "Chennai", "region": "South", "city_group": "group_b_metro", "tier": "Tier-1", "lat": 13.0827, "lon": 80.2707, "is_pilot": False, "status": "data_collection_pending", "forecast_available": False, "coverage": 0.0},
-    {"state_code": "WB", "name": "Kolkata", "region": "East", "city_group": "group_b_metro", "tier": "Tier-1", "lat": 22.5726, "lon": 88.3639, "is_pilot": False, "status": "data_collection_pending", "forecast_available": False, "coverage": 0.0},
-    {"state_code": "GJ", "name": "Ahmedabad", "region": "West", "city_group": "group_b_metro", "tier": "Tier-1", "lat": 23.0225, "lon": 72.5714, "is_pilot": False, "status": "data_collection_pending", "forecast_available": False, "coverage": 0.0},
-    {"state_code": "GJ", "name": "Surat", "region": "West", "city_group": "group_b_metro", "tier": "Tier-2", "lat": 21.1702, "lon": 72.8311, "is_pilot": False, "status": "data_collection_pending", "forecast_available": False, "coverage": 0.0},
-
-    # Group C — Emerging Tier-2 Markets (12 cities)
-    {"state_code": "RJ", "name": "Jaipur", "region": "North", "city_group": "group_c_tier2", "tier": "Tier-2", "lat": 26.9124, "lon": 75.7873, "is_pilot": False, "status": "data_collection_pending", "forecast_available": False, "coverage": 0.0},
-    {"state_code": "UP", "name": "Lucknow", "region": "North", "city_group": "group_c_tier2", "tier": "Tier-2", "lat": 26.8467, "lon": 80.9462, "is_pilot": False, "status": "data_collection_pending", "forecast_available": False, "coverage": 0.0},
-    {"state_code": "CH", "name": "Chandigarh", "region": "North", "city_group": "group_c_tier2", "tier": "Tier-2", "lat": 30.7333, "lon": 76.7794, "is_pilot": False, "status": "data_collection_pending", "forecast_available": False, "coverage": 0.0},
-    {"state_code": "MP", "name": "Indore", "region": "Central", "city_group": "group_c_tier2", "tier": "Tier-2", "lat": 22.7196, "lon": 75.8577, "is_pilot": False, "status": "data_collection_pending", "forecast_available": False, "coverage": 0.0},
-    {"state_code": "MP", "name": "Bhopal", "region": "Central", "city_group": "group_c_tier2", "tier": "Tier-2", "lat": 23.2599, "lon": 77.4126, "is_pilot": False, "status": "data_collection_pending", "forecast_available": False, "coverage": 0.0},
-    {"state_code": "MH", "name": "Nagpur", "region": "West", "city_group": "group_c_tier2", "tier": "Tier-2", "lat": 21.1458, "lon": 79.0882, "is_pilot": False, "status": "data_collection_pending", "forecast_available": False, "coverage": 0.0},
-    {"state_code": "TN", "name": "Coimbatore", "region": "South", "city_group": "group_c_tier2", "tier": "Tier-2", "lat": 11.0168, "lon": 76.9558, "is_pilot": False, "status": "data_collection_pending", "forecast_available": False, "coverage": 0.0},
-    {"state_code": "KL", "name": "Kochi", "region": "South", "city_group": "group_c_tier2", "tier": "Tier-2", "lat": 9.9312, "lon": 76.2673, "is_pilot": False, "status": "data_collection_pending", "forecast_available": False, "coverage": 0.0},
-    {"state_code": "OR", "name": "Bhubaneswar", "region": "East", "city_group": "group_c_tier2", "tier": "Tier-2", "lat": 20.2961, "lon": 85.8245, "is_pilot": False, "status": "data_collection_pending", "forecast_available": False, "coverage": 0.0},
-    {"state_code": "AP", "name": "Visakhapatnam", "region": "South", "city_group": "group_c_tier2", "tier": "Tier-2", "lat": 17.6868, "lon": 83.2185, "is_pilot": False, "status": "data_collection_pending", "forecast_available": False, "coverage": 0.0},
-    {"state_code": "UK", "name": "Dehradun", "region": "North", "city_group": "group_c_tier2", "tier": "Tier-2", "lat": 30.3165, "lon": 78.0322, "is_pilot": False, "status": "data_collection_pending", "forecast_available": False, "coverage": 0.0},
-    {"state_code": "MH", "name": "Nashik", "region": "West", "city_group": "group_c_tier2", "tier": "Tier-2", "lat": 19.9975, "lon": 73.7898, "is_pilot": False, "status": "data_collection_pending", "forecast_available": False, "coverage": 0.0},
+    {
+        "state_code": c["state_code"],
+        "name": c["name"],
+        "region": next((s["region"] for s in INDIA_STATES_AND_UTS if s["code"] == c["state_code"]), "India"),
+        "district_name": c["district"],
+        "metropolitan_region": c["metro"],
+        "alternative_names": c["alt"],
+        "urban_classification": c["uclass"],
+        "census_population": c["pop"],
+        "census_population_year": 2011 if c["pop"] is not None else None,
+        "nhb_residex_covered": c["nhb"],
+        "rbi_hpi_covered": c["rbi"],
+        "smart_city": c["smart"],
+        "city_group": c["group"],
+        "tier": c["tier"],
+        "lat": c["lat"],
+        "lon": c["lon"],
+        "is_pilot": c["pilot"],
+        "status": c["status"],
+        "forecast_available": c["fc"],
+        "coverage": c["cov"],
+        "real_coverage": 0.0,
+    }
+    for c in INDIA_NATIONAL_CITIES
 ]
 
 # Pilot + select expansion localities with baseline synthetic price levels (INR/sqft) for demo mode.
-# Pending cities deliberately have 0 localities until verified data or curated coordinates are onboarded.
+# Pending cities deliberately retain 0 synthetic locality price records until verified feeds are onboarded.
 INDIA_LOCALITIES: List[Dict[str, Any]] = [
     # Delhi
     {"city": "Delhi", "name": "Dwarka", "pin": "110075", "zone": "South West Delhi", "lat": 28.5921, "lon": 77.0460, "base_psf": 13800, "growth_ann": 0.092, "coverage": 0.88, "status": "demonstration_data_only"},

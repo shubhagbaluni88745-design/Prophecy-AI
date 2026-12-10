@@ -1,0 +1,290 @@
+[
+  {
+    "indicator_code": "CENSUS_2011_POP_AN",
+    "geography": "Andaman and Nicobar Islands",
+    "period_date": "2011-03-01",
+    "population_2011": 379944,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_AR",
+    "geography": "Arunachal Pradesh",
+    "period_date": "2011-03-01",
+    "population_2011": 1382611,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_AS",
+    "geography": "Assam",
+    "period_date": "2011-03-01",
+    "population_2011": 31169272,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_BR",
+    "geography": "Bihar",
+    "period_date": "2011-03-01",
+    "population_2011": 103804637,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_CH",
+    "geography": "Chandigarh",
+    "period_date": "2011-03-01",
+    "population_2011": 1054686,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_CG",
+    "geography": "Chhattisgarh",
+    "period_date": "2011-03-01",
+    "population_2011": 25540196,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_DN",
+    "geography": "Dadra and Nagar Haveli and Daman and Diu",
+    "period_date": "2011-03-01",
+    "population_2011": 585764,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_DL",
+    "geography": "Delhi (NCT)",
+    "period_date": "2011-03-01",
+    "population_2011": 16753235,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_GA",
+    "geography": "Goa",
+    "period_date": "2011-03-01",
+    "population_2011": 1457723,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_GJ",
+    "geography": "Gujarat",
+    "period_date": "2011-03-01",
+    "population_2011": 60383628,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_HR",
+    "geography": "Haryana",
+    "period_date": "2011-03-01",
+    "population_2011": 25353081,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_HP",
+    "geography": "Himachal Pradesh",
+    "period_date": "2011-03-01",
+    "population_2011": 6856509,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_JH",
+    "geography": "Jharkhand",
+    "period_date": "2011-03-01",
+    "population_2011": 32966238,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_KA",
+    "geography": "Karnataka",
+    "period_date": "2011-03-01",
+    "population_2011": 61130704,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_KL",
+    "geography": "Kerala",
+    "period_date": "2011-03-01",
+    "population_2011": 33387677,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_LD",
+    "geography": "Lakshadweep",
+    "period_date": "2011-03-01",
+    "population_2011": 64429,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_MP",
+    "geography": "Madhya Pradesh",
+    "period_date": "2011-03-01",
+    "population_2011": 72597565,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_MH",
+    "geography": "Maharashtra",
+    "period_date": "2011-03-01",
+    "population_2011": 112372972,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_MN",
+    "geography": "Manipur",
+    "period_date": "2011-03-01",
+    "population_2011": 2721756,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_ML",
+    "geography": "Meghalaya",
+    "period_date": "2011-03-01",
+    "population_2011": 2964007,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_MZ",
+    "geography": "Mizoram",
+    "period_date": "2011-03-01",
+    "population_2011": 1091014,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_NL",
+    "geography": "Nagaland",
+    "period_date": "2011-03-01",
+    "population_2011": 1980602,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_OR",
+    "geography": "Odisha",
+    "period_date": "2011-03-01",
+    "population_2011": 41947358,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_PY",
+    "geography": "Puducherry",
+    "period_date": "2011-03-01",
+    "population_2011": 1244464,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_PB",
+    "geography": "Punjab",
+    "period_date": "2011-03-01",
+    "population_2011": 27704236,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_RJ",
+    "geography": "Rajasthan",
+    "period_date": "2011-03-01",
+    "population_2011": 68621012,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_SK",
+    "geography": "Sikkim",
+    "period_date": "2011-03-01",
+    "population_2011": 607688,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_TN",
+    "geography": "Tamil Nadu",
+    "period_date": "2011-03-01",
+    "population_2011": 72138958,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_TR",
+    "geography": "Tripura",
+    "period_date": "2011-03-01",
+    "population_2011": 3671032,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_UP",
+    "geography": "Uttar Pradesh",
+    "period_date": "2011-03-01",
+    "population_2011": 199581477,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_UK",
+    "geography": "Uttarakhand",
+    "period_date": "2011-03-01",
+    "population_2011": 10116752,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  },
+  {
+    "indicator_code": "CENSUS_2011_POP_WB",
+    "geography": "West Bengal",
+    "period_date": "2011-03-01",
+    "population_2011": 91347736,
+    "unit": "persons",
+    "is_synthetic": false,
+    "data_origin": "census_of_india_2011"
+  }
+]

@@ -1,0 +1,33 @@
+indicator_code,geography,period_date,population_2011,unit,is_synthetic,data_origin
+CENSUS_2011_POP_AN,Andaman and Nicobar Islands,2011-03-01,379944,persons,False,census_of_india_2011
+CENSUS_2011_POP_AR,Arunachal Pradesh,2011-03-01,1382611,persons,False,census_of_india_2011
+CENSUS_2011_POP_AS,Assam,2011-03-01,31169272,persons,False,census_of_india_2011
+CENSUS_2011_POP_BR,Bihar,2011-03-01,103804637,persons,False,census_of_india_2011
+CENSUS_2011_POP_CH,Chandigarh,2011-03-01,1054686,persons,False,census_of_india_2011
+CENSUS_2011_POP_CG,Chhattisgarh,2011-03-01,25540196,persons,False,census_of_india_2011
+CENSUS_2011_POP_DN,Dadra and Nagar Haveli and Daman and Diu,2011-03-01,585764,persons,False,census_of_india_2011
+CENSUS_2011_POP_DL,Delhi (NCT),2011-03-01,16753235,persons,False,census_of_india_2011
+CENSUS_2011_POP_GA,Goa,2011-03-01,1457723,persons,False,census_of_india_2011
+CENSUS_2011_POP_GJ,Gujarat,2011-03-01,60383628,persons,False,census_of_india_2011
+CENSUS_2011_POP_HR,Haryana,2011-03-01,25353081,persons,False,census_of_india_2011
+CENSUS_2011_POP_HP,Himachal Pradesh,2011-03-01,6856509,persons,False,census_of_india_2011
+CENSUS_2011_POP_JH,Jharkhand,2011-03-01,32966238,persons,False,census_of_india_2011
+CENSUS_2011_POP_KA,Karnataka,2011-03-01,61130704,persons,False,census_of_india_2011
+CENSUS_2011_POP_KL,Kerala,2011-03-01,33387677,persons,False,census_of_india_2011
+CENSUS_2011_POP_LD,Lakshadweep,2011-03-01,64429,persons,False,census_of_india_2011
+CENSUS_2011_POP_MP,Madhya Pradesh,2011-03-01,72597565,persons,False,census_of_india_2011
+CENSUS_2011_POP_MH,Maharashtra,2011-03-01,112372972,persons,False,census_of_india_2011
+CENSUS_2011_POP_MN,Manipur,2011-03-01,2721756,persons,False,census_of_india_2011
+CENSUS_2011_POP_ML,Meghalaya,2011-03-01,2964007,persons,False,census_of_india_2011
+CENSUS_2011_POP_MZ,Mizoram,2011-03-01,1091014,persons,False,census_of_india_2011
+CENSUS_2011_POP_NL,Nagaland,2011-03-01,1980602,persons,False,census_of_india_2011
+CENSUS_2011_POP_OR,Odisha,2011-03-01,41947358,persons,False,census_of_india_2011
+CENSUS_2011_POP_PY,Puducherry,2011-03-01,1244464,persons,False,census_of_india_2011
+CENSUS_2011_POP_PB,Punjab,2011-03-01,27704236,persons,False,census_of_india_2011
+CENSUS_2011_POP_RJ,Rajasthan,2011-03-01,68621012,persons,False,census_of_india_2011
+CENSUS_2011_POP_SK,Sikkim,2011-03-01,607688,persons,False,census_of_india_2011
+CENSUS_2011_POP_TN,Tamil Nadu,2011-03-01,72138958,persons,False,census_of_india_2011
+CENSUS_2011_POP_TR,Tripura,2011-03-01,3671032,persons,False,census_of_india_2011
+CENSUS_2011_POP_UP,Uttar Pradesh,2011-03-01,199581477,persons,False,census_of_india_2011
+CENSUS_2011_POP_UK,Uttarakhand,2011-03-01,10116752,persons,False,census_of_india_2011
+CENSUS_2011_POP_WB,West Bengal,2011-03-01,91347736,persons,False,census_of_india_2011

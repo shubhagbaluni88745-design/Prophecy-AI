@@ -90,7 +90,7 @@ def test_agent_city_search_and_honest_unavailability_gating(client: TestClient):
     cov = client.post("/api/v1/agent/query", json={"query": "Which cities currently have verified or demo data?"})
     assert cov.status_code == 200
     assert cov.json()["intent"] == "city_locality_search"
-    assert any("27 Indian cities" in kf for kf in cov.json()["key_findings"])
+    assert any("89 Indian cities" in kf for kf in cov.json()["key_findings"])
 
     # Mumbai forecast (8 months only) -> withheld cleanly
     mumbai_fc = client.post("/api/v1/agent/query", json={"query": "What is the 12 month forecast for Mumbai?"})

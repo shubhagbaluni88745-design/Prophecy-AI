@@ -1,0 +1,53 @@
+{
+  "schema_version": "2026.12.national-v1",
+  "generated_at": "2026-12-10T18:18:46.311778+00:00",
+  "integrity_principles": [
+    "Never mark synthetic demonstration records as verified market observations.",
+    "Never inflate real_data_coverage_score from synthetic pilot rows.",
+    "Newly added cities without verified price/rent feeds remain data_collection_pending with real_data_coverage_score=0.0.",
+    "Census of India population counts explicitly record reference year 2011; post-2011 bifurcated states/UTs store NULL rather than unverified estimates."
+  ],
+  "tables": {
+    "states_and_uts": {
+      "primary_key": "id",
+      "record_count": 36,
+      "fields": {
+        "lgd_code": "Local Government Directory State/UT code (Ministry of Panchayati Raj)",
+        "census_2011_code": "Census 2011 State/UT code ('00' for post-2011 entities Telangana, Ladakh, merged DNHDD)",
+        "is_union_territory": "Boolean separating 28 States (false) from 8 Union Territories (true)",
+        "census_2011_population": "Official 2011 Census population (NULL where state boundaries changed post-2011)"
+      }
+    },
+    "districts": {
+      "primary_key": "id",
+      "foreign_keys": [
+        "state_id -> states.id"
+      ],
+      "record_count": 85
+    },
+    "cities_and_urban_centres": {
+      "primary_key": "id",
+      "foreign_keys": [
+        "state_id -> states.id",
+        "district_id -> districts.id"
+      ],
+      "record_count": 89,
+      "fields": {
+        "nhb_residex_covered": "Boolean flag indicating official NHB RESIDEX 50-city housing price index coverage (connector pending)",
+        "rbi_hpi_covered": "Boolean flag indicating RBI Quarterly HPI 18-city basket inclusion",
+        "smart_city": "Boolean flag indicating MoHUA Smart Cities Mission coverage",
+        "real_data_coverage_score": "0.0..1.0 share backed exclusively by verified non-synthetic market observations",
+        "data_coverage_score_legacy": "Legacy coverage indicator distinguishing synthetic demonstration pilot depth from verified coverage"
+      }
+    },
+    "official_rbi_hpi_all_india": {
+      "record_count": 4,
+      "is_synthetic": false,
+      "base_period": "FY 2022-23 = 100"
+    },
+    "official_mohua_metro_infrastructure": {
+      "record_count": 23,
+      "is_synthetic": false
+    }
+  }
+}

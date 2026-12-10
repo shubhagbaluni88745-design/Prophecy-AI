@@ -1,0 +1,5 @@
+id,index_name,index_series,period_date,index_value,base_period,yoy_change_pct,quarter,is_synthetic,data_origin
+71,RBI Official All-India House Price Index,RBI_HPI_ALL_INDIA_2022_23,2025-09-01,112.7,FY 2022-23 = 100,2.2,Q2:2025-26,False,official_rbi_press_release
+72,RBI Official All-India House Price Index,RBI_HPI_ALL_INDIA_2022_23,2026-03-01,115.9,FY 2022-23 = 100,4.2,Q4:2025-26,False,official_rbi_press_release
+73,RBI Official All-India House Price Index,RBI_HPI_ALL_INDIA_2022_23,2026-06-01,117.5,FY 2022-23 = 100,3.6,Q1:2026-27,False,official_rbi_press_release
+74,RBI Official All-India House Price Index,RBI_HPI_ALL_INDIA_2022_23,2026-09-01,120.5,FY 2022-23 = 100,5.5,Q2:2026-27,False,official_rbi_press_release

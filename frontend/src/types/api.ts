@@ -27,6 +27,12 @@ export interface StateItem {
   name: string;
   code: string;
   region: string;
+  is_union_territory?: boolean;
+  lgd_code?: string | null;
+  census_2011_code?: string | null;
+  capital?: string | null;
+  census_2011_population?: number | null;
+  source_attribution?: string | null;
 }
 
 export interface CityItem {
@@ -34,6 +40,17 @@ export interface CityItem {
   state_id: number;
   state_name?: string | null;
   state_code?: string | null;
+  is_union_territory?: boolean;
+  district_id?: number | null;
+  district_name?: string | null;
+  metropolitan_region?: string | null;
+  alternative_names?: string[];
+  urban_classification?: string | null;
+  census_population?: number | null;
+  census_population_year?: number | null;
+  nhb_residex_covered?: boolean;
+  rbi_hpi_covered?: boolean;
+  smart_city?: boolean;
   name: string;
   region?: string;
   city_group?: string;
@@ -43,8 +60,11 @@ export interface CityItem {
   is_pilot: boolean;
   data_availability_status: string;
   data_coverage_score: number;
+  real_data_coverage_score?: number;
   forecast_available?: boolean;
   last_data_update_at?: string | null;
+  last_verified_date?: string | null;
+  source_attribution?: string | null;
   boundary_geojson?: GeoJSON.GeoJsonObject | null;
   locality_count?: number;
 }
@@ -56,6 +76,7 @@ export interface LocalityItem {
   state_name?: string;
   region?: string;
   name: string;
+  urban_area_name?: string | null;
   zone: string | null;
   pin_code: string | null;
   latitude: number;

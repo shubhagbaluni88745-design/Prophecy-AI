@@ -10,6 +10,7 @@ from backend.app.db.models import (
     Alert,
     City,
     DataSource,
+    District,
     EconomicIndicator,
     InfrastructureProject,
     Locality,
@@ -30,17 +31,54 @@ router = APIRouter(prefix="/market", tags=["Market Intelligence & Forecasting"])
 def get_geography_hierarchy(db: Session = Depends(get_db)):
     states = db.query(State).order_by(State.name.asc()).all()
     state_by_id = {s.id: s for s in states}
+    districts = db.query(District).order_by(District.name.asc()).all()
     cities = db.query(City).order_by(City.is_pilot.desc(), City.data_coverage_score.desc(), City.name.asc()).all()
     localities = db.query(Locality).order_by(Locality.name.asc()).all()
     loc_counts = dict(db.query(Locality.city_id, func.count(Locality.id)).group_by(Locality.city_id).all())
     return {
-        "states": [{"id": s.id, "name": s.name, "code": s.code, "region": s.region} for s in states],
+        "states": [
+            {
+                "id": s.id,
+                "name": s.name,
+                "code": s.code,
+                "region": s.region,
+                "is_union_territory": bool(s.is_union_territory),
+                "lgd_code": s.lgd_code,
+                "census_2011_code": s.census_2011_code,
+                "capital": s.capital,
+                "census_2011_population": s.census_2011_population,
+                "source_attribution": s.source_attribution,
+            }
+            for s in states
+        ],
+        "districts": [
+            {
+                "id": d.id,
+                "state_id": d.state_id,
+                "name": d.name,
+                "lgd_code": d.lgd_code,
+                "census_2011_code": d.census_2011_code,
+                "headquarters": d.headquarters,
+            }
+            for d in districts
+        ],
         "cities": [
             {
                 "id": c.id,
                 "state_id": c.state_id,
                 "state_name": state_by_id[c.state_id].name if c.state_id in state_by_id else None,
                 "state_code": state_by_id[c.state_id].code if c.state_id in state_by_id else None,
+                "is_union_territory": bool(state_by_id[c.state_id].is_union_territory) if c.state_id in state_by_id else False,
+                "district_id": c.district_id,
+                "district_name": c.district_name,
+                "metropolitan_region": c.metropolitan_region,
+                "alternative_names": c.alternative_names or [],
+                "urban_classification": c.urban_classification,
+                "census_population": c.census_population,
+                "census_population_year": c.census_population_year,
+                "nhb_residex_covered": bool(c.nhb_residex_covered),
+                "rbi_hpi_covered": bool(c.rbi_hpi_covered),
+                "smart_city": bool(c.smart_city),
                 "name": c.name,
                 "region": c.region,
                 "city_group": c.city_group,
@@ -50,8 +88,11 @@ def get_geography_hierarchy(db: Session = Depends(get_db)):
                 "is_pilot": c.is_pilot,
                 "data_availability_status": c.data_availability_status,
                 "data_coverage_score": c.data_coverage_score,
+                "real_data_coverage_score": float(c.real_data_coverage_score or 0.0),
                 "forecast_available": c.forecast_available,
                 "last_data_update_at": c.last_data_update_at.isoformat() if c.last_data_update_at else None,
+                "last_verified_date": c.last_verified_date.isoformat() if c.last_verified_date else None,
+                "source_attribution": c.source_attribution,
                 "boundary_geojson": c.boundary_geojson,
                 "locality_count": int(loc_counts.get(c.id, 0)),
             }
@@ -62,6 +103,7 @@ def get_geography_hierarchy(db: Session = Depends(get_db)):
                 "id": l.id,
                 "city_id": l.city_id,
                 "name": l.name,
+                "urban_area_name": l.urban_area_name,
                 "zone": l.zone,
                 "pin_code": l.pin_code,
                 "latitude": l.latitude,
@@ -69,6 +111,7 @@ def get_geography_hierarchy(db: Session = Depends(get_db)):
                 "data_availability_status": l.data_availability_status,
                 "data_coverage_score": l.data_coverage_score,
                 "median_price_sqft_inr": l.median_price_sqft_inr,
+                "source_attribution": l.source_attribution,
                 "last_data_update_at": l.last_data_update_at.isoformat() if l.last_data_update_at else None,
                 "boundary_geojson": l.boundary_geojson,
             }
@@ -96,7 +139,13 @@ def list_cities(
     if status:
         query = query.filter(City.data_availability_status == status)
     if q:
-        query = query.filter(City.name.ilike(f"%{q}%") | State.name.ilike(f"%{q}%"))
+        query = query.filter(
+            City.name.ilike(f"%{q}%")
+            | State.name.ilike(f"%{q}%")
+            | City.district_name.ilike(f"%{q}%")
+            | City.metropolitan_region.ilike(f"%{q}%")
+            | State.capital.ilike(f"%{q}%")
+        )
 
     loc_counts = dict(db.query(Locality.city_id, func.count(Locality.id)).group_by(Locality.city_id).all())
     rows = query.order_by(City.is_pilot.desc(), City.data_coverage_score.desc(), City.name.asc()).all()
@@ -108,6 +157,16 @@ def list_cities(
                 "state_id": c.state_id,
                 "state_name": s.name,
                 "state_code": s.code,
+                "is_union_territory": bool(s.is_union_territory),
+                "district_name": c.district_name,
+                "metropolitan_region": c.metropolitan_region,
+                "alternative_names": c.alternative_names or [],
+                "urban_classification": c.urban_classification,
+                "census_population": c.census_population,
+                "census_population_year": c.census_population_year,
+                "nhb_residex_covered": bool(c.nhb_residex_covered),
+                "rbi_hpi_covered": bool(c.rbi_hpi_covered),
+                "smart_city": bool(c.smart_city),
                 "name": c.name,
                 "region": c.region,
                 "city_group": c.city_group,
@@ -117,8 +176,10 @@ def list_cities(
                 "is_pilot": c.is_pilot,
                 "data_availability_status": c.data_availability_status,
                 "data_coverage_score": c.data_coverage_score,
+                "real_data_coverage_score": float(c.real_data_coverage_score or 0.0),
                 "forecast_available": c.forecast_available,
                 "last_data_update_at": c.last_data_update_at.isoformat() if c.last_data_update_at else None,
+                "last_verified_date": c.last_verified_date.isoformat() if c.last_verified_date else None,
                 "locality_count": int(loc_counts.get(c.id, 0)),
             }
             for c, s in rows

@@ -414,7 +414,7 @@ export const LocalityExplorerModule: React.FC<{
         <div>
           <h1 className="text-xl font-semibold text-slate-50">India Locality Explorer</h1>
           <p className="text-xs text-slate-400">
-            Search 27 Indian cities, inspect coverage reliability, filter localities, and toggle Street / Satellite layers
+            Search {cities.length} Indian cities across states &amp; UTs, inspect coverage reliability, filter localities, and toggle Street / Satellite layers
           </p>
         </div>
         {onOpenCompare && (
@@ -429,7 +429,7 @@ export const LocalityExplorerModule: React.FC<{
         )}
       </div>
 
-      {/* Searchable 27-City Selector */}
+      {/* Searchable India-Wide City Selector */}
       <CitySelector
         cities={cities}
         selectedCityId={selectedCityId}

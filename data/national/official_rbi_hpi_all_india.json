@@ -1,0 +1,50 @@
+[
+  {
+    "id": 71,
+    "index_name": "RBI Official All-India House Price Index",
+    "index_series": "RBI_HPI_ALL_INDIA_2022_23",
+    "period_date": "2025-09-01",
+    "index_value": 112.7,
+    "base_period": "FY 2022-23 = 100",
+    "yoy_change_pct": 2.2,
+    "quarter": "Q2:2025-26",
+    "is_synthetic": false,
+    "data_origin": "official_rbi_press_release"
+  },
+  {
+    "id": 72,
+    "index_name": "RBI Official All-India House Price Index",
+    "index_series": "RBI_HPI_ALL_INDIA_2022_23",
+    "period_date": "2026-03-01",
+    "index_value": 115.9,
+    "base_period": "FY 2022-23 = 100",
+    "yoy_change_pct": 4.2,
+    "quarter": "Q4:2025-26",
+    "is_synthetic": false,
+    "data_origin": "official_rbi_press_release"
+  },
+  {
+    "id": 73,
+    "index_name": "RBI Official All-India House Price Index",
+    "index_series": "RBI_HPI_ALL_INDIA_2022_23",
+    "period_date": "2026-06-01",
+    "index_value": 117.5,
+    "base_period": "FY 2022-23 = 100",
+    "yoy_change_pct": 3.6,
+    "quarter": "Q1:2026-27",
+    "is_synthetic": false,
+    "data_origin": "official_rbi_press_release"
+  },
+  {
+    "id": 74,
+    "index_name": "RBI Official All-India House Price Index",
+    "index_series": "RBI_HPI_ALL_INDIA_2022_23",
+    "period_date": "2026-09-01",
+    "index_value": 120.5,
+    "base_period": "FY 2022-23 = 100",
+    "yoy_change_pct": 5.5,
+    "quarter": "Q2:2026-27",
+    "is_synthetic": false,
+    "data_origin": "official_rbi_press_release"
+  }
+]

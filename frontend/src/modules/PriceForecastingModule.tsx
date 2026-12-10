@@ -196,7 +196,7 @@ export const PriceForecastingModule: React.FC<{
         </div>
       </div>
 
-      {/* Collapsible 27-City Forecast Availability Matrix */}
+      {/* Collapsible India-Wide Forecast Availability Matrix */}
       {coverage?.cities && (
         <div className="bg-navy-900 border border-slate-800 rounded-lg p-3 text-xs">
           <button
@@ -205,7 +205,7 @@ export const PriceForecastingModule: React.FC<{
             className="w-full flex items-center justify-between text-slate-200 font-medium"
           >
             <span>
-              27-City Historical Depth & Forecast Availability ({coverage.forecast_ready_cities} Ready •{" "}
+              {coverage.total_cities}-City Historical Depth &amp; Forecast Availability ({coverage.forecast_ready_cities} Ready •{" "}
               {coverage.total_cities - coverage.forecast_ready_cities} Insufficient/Pending)
             </span>
             <ChevronDown className={`w-4 h-4 transition-transform ${showCoverage ? "rotate-180" : ""}`} />
@@ -245,7 +245,9 @@ export const PriceForecastingModule: React.FC<{
       {/* Controls */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 bg-navy-900 border border-slate-800 rounded-lg p-3.5 text-xs">
         <div>
-          <label className="block text-[11px] text-slate-400 mb-1">City (27 Cities)</label>
+          <label className="block text-[11px] text-slate-400 mb-1">
+            City ({coverage?.total_cities || geo?.cities?.length || 0} Cities)
+          </label>
           <select
             aria-label="Forecast City"
             value={cityId}

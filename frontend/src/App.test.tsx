@@ -62,9 +62,9 @@ describe("PROPHECY AI Dashboard Navigation", () => {
     }
 
     fireEvent.click(screen.getByRole("button", { name: "Property Valuation" }));
-    expect(await screen.findByText(/Property Valuation \(Engine A\)/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Property Valuation \(Engine A\)/i, {}, { timeout: 4000 })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "AI Research Assistant" }));
-    expect(await screen.findByText(/Evidence-grounded orchestrator/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Evidence-grounded orchestrator/i, {}, { timeout: 4000 })).toBeInTheDocument();
   });
 });

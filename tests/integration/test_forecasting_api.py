@@ -4,12 +4,12 @@ def _get_geo(client):
     return res.json()
 
 
-def test_forecast_coverage_reports_27_cities_honestly(client):
+def test_forecast_coverage_reports_national_cities_honestly(client):
     res = client.get("/api/v1/market/forecast/coverage")
     assert res.status_code == 200
     data = res.json()
 
-    assert data["total_cities"] == 27
+    assert data["total_cities"] == 89
     assert data["forecast_ready_cities"] == 5
 
     by_name = {c["city_name"]: c for c in data["cities"]}

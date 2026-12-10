@@ -1,0 +1,60 @@
+{
+  "manifest_version": "2026.12.national-v1",
+  "generated_at": "2026-12-10T18:18:46.311778+00:00",
+  "verified_reference_cutoff": "2026-12-10",
+  "sources": [
+    {
+      "id": "lgd_mopr",
+      "name": "Local Government Directory (LGD), Ministry of Panchayati Raj",
+      "url": "https://lgdirectory.gov.in/",
+      "scope": "28 States, 8 Union Territories, administrative capitals & official LGD codes",
+      "license_or_terms": "Public Government Open Reference Data (India)",
+      "is_synthetic": false,
+      "verification_status": "verified_public_authority"
+    },
+    {
+      "id": "census_india_2011",
+      "name": "Office of the Registrar General & Census Commissioner, India (Census 2011)",
+      "url": "https://censusindia.gov.in/",
+      "scope": "State/UT populations (ref year 2011), Million-Plus UAs, Statutory Cities/Towns",
+      "license_or_terms": "Census of India Open Demographic Reference (NDSAP compatible)",
+      "is_synthetic": false,
+      "observation_reference_date": "2011-03-01",
+      "limitations": "No official decennial Census conducted after 2011; post-2011 bifurcations (Telangana 2014, Ladakh 2019) intentionally left NULL."
+    },
+    {
+      "id": "rbi_hpi_all_india",
+      "name": "Reserve Bank of India \u2014 Quarterly House Price Index (Base 2022-23 = 100)",
+      "url": "https://www.rbi.org.in/",
+      "scope": "All-India Quarterly HPI index values and YoY % change (Q2 FY26 to Q2 FY27) & 18-city RBI HPI coverage metadata",
+      "is_synthetic": false,
+      "verification_status": "verified_public_authority",
+      "limitations": "National All-India aggregate index values imported from published RBI press releases; automated DBIE city-level API adapter remains unauthenticated."
+    },
+    {
+      "id": "nhb_residex_catalog",
+      "name": "National Housing Bank (NHB) RESIDEX 50-City Coverage Registry",
+      "url": "https://residex.nhbonline.org.in/",
+      "scope": "Official 50-city NHB RESIDEX coverage flags (`nhb_residex_covered`)",
+      "is_synthetic": false,
+      "limitations": "Coverage metadata only; city-quarter RESIDEX HPI values require commercial/institutional ingestion."
+    },
+    {
+      "id": "mohua_metro_smart_cities",
+      "name": "Ministry of Housing and Urban Affairs (MoHUA) \u2014 Metro Rail & Smart Cities Mission",
+      "url": "https://mohua.gov.in/",
+      "scope": "17 non-NCR operational/under-construction Metro Rail corridors and Smart Cities coverage flags",
+      "is_synthetic": false,
+      "limitations": "Public infrastructure status reference; no causal price uplift implied."
+    },
+    {
+      "id": "prophecy_synthetic_pilot",
+      "name": "PROPHECY Internal Synthetic Demonstration Generator",
+      "url": "internal://synthetic-demo",
+      "scope": "Delhi, Noida, Greater Noida, Ghaziabad, Gurugram locality synthetic demonstration observations & 23 localities",
+      "is_synthetic": true,
+      "verification_status": "synthetic_baseline",
+      "limitations": "Strictly labeled synthetic demonstration data for offline ML pipeline and UI validation."
+    }
+  ]
+}

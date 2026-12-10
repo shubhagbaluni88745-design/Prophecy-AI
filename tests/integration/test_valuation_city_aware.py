@@ -1,8 +1,8 @@
-def test_property_coverage_reports_5_modeled_and_22_gated_cities(client):
+def test_property_coverage_reports_5_modeled_and_gated_national_cities(client):
     resp = client.get("/api/v1/property/coverage")
     assert resp.status_code == 200
     body = resp.json()
-    assert body["total_cities"] == 27
+    assert body["total_cities"] == 89
     assert body["modeled_city_count"] == 5
 
     by_name = {c["city_name"]: c for c in body["cities"]}

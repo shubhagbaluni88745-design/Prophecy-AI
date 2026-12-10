@@ -14,6 +14,7 @@ from backend.app.db.models import (
     City,
     DataQualityResult,
     DataSource,
+    District,
     EconomicIndicator,
     InfrastructureProject,
     IngestionRun,
@@ -28,6 +29,11 @@ from backend.app.db.models import (
 )
 from data_engine.connectors.indian_sources import ALL_CONNECTORS
 from data_engine.geography.india_geo import INDIA_CITIES, INDIA_LOCALITIES, INDIA_STATES
+from data_engine.geography.national_catalog import (
+    OFFICIAL_MOHUA_METRO_INFRA,
+    OFFICIAL_RBI_HPI_ALL_INDIA,
+    VERIFIED_REF_DATE,
+)
 from data_engine.pipeline.deduplicator import detect_duplicate_listings
 from data_engine.pipeline.normalizer import normalize_listing_record
 from data_engine.pipeline.validator import validate_listing_record
@@ -43,25 +49,75 @@ def _month_start(dt: date, months_back: int) -> date:
 
 
 def seed_geography_and_sources(db: Session) -> Dict[str, int]:
-    """Idempotently seeds India geographical hierarchy, external source registry, and default roles."""
+    """Idempotently seeds India national geographical hierarchy (36 States/UTs, Districts, 73+ Urban Centres),
+    verified public reference records (RBI All-India HPI, MoHUA Metros, Census 2011 demographics), and sources."""
     state_map: Dict[str, State] = {}
+    new_states = 0
     for s in INDIA_STATES:
         existing = db.query(State).filter(State.code == s["code"]).first()
         if not existing:
-            existing = State(name=s["name"], code=s["code"], region=s["region"])
+            existing = State(
+                name=s["name"],
+                code=s["code"],
+                region=s["region"],
+                is_union_territory=bool(s.get("is_ut", False)),
+                lgd_code=s.get("lgd_code"),
+                census_2011_code=s.get("census_code"),
+                capital=s.get("capital"),
+                census_2011_population=s.get("pop_2011"),
+                source_attribution="LGD (lgdirectory.gov.in) / Census of India 2011",
+            )
             db.add(existing)
             db.flush()
+            new_states += 1
+        else:
+            existing.name = s["name"]
+            existing.region = s["region"]
+            existing.is_union_territory = bool(s.get("is_ut", False))
+            existing.lgd_code = s.get("lgd_code")
+            existing.census_2011_code = s.get("census_code")
+            existing.capital = s.get("capital")
+            if s.get("pop_2011") is not None:
+                existing.census_2011_population = s.get("pop_2011")
         state_map[s["code"]] = existing
+
+    district_map: Dict[tuple[int, str], District] = {}
+    new_districts = 0
+    for c in INDIA_CITIES:
+        st = state_map[c["state_code"]]
+        d_name = c.get("district_name")
+        if d_name:
+            key = (st.id, d_name)
+            dist = district_map.get(key) or db.query(District).filter(District.state_id == st.id, District.name == d_name).first()
+            if not dist:
+                dist = District(state_id=st.id, name=d_name, headquarters=c["name"])
+                db.add(dist)
+                db.flush()
+                new_districts += 1
+            district_map[key] = dist
 
     city_map: Dict[str, City] = {}
     new_cities = 0
     for c in INDIA_CITIES:
         st = state_map[c["state_code"]]
+        if not (6.0 <= c["lat"] <= 37.5 and 68.0 <= c["lon"] <= 98.0):
+            raise ValueError(f"Invalid coordinate bounds for Indian city: {c['name']}")
+        dist = district_map.get((st.id, c.get("district_name") or "")) if c.get("district_name") else None
         existing = db.query(City).filter(City.state_id == st.id, City.name == c["name"]).first()
         if not existing:
             existing = City(
                 state_id=st.id,
+                district_id=dist.id if dist else None,
                 name=c["name"],
+                district_name=c.get("district_name"),
+                metropolitan_region=c.get("metropolitan_region"),
+                alternative_names=c.get("alternative_names", []),
+                urban_classification=c.get("urban_classification"),
+                census_population=c.get("census_population"),
+                census_population_year=c.get("census_population_year"),
+                nhb_residex_covered=bool(c.get("nhb_residex_covered", False)),
+                rbi_hpi_covered=bool(c.get("rbi_hpi_covered", False)),
+                smart_city=bool(c.get("smart_city", False)),
                 region=c["region"],
                 city_group=c["city_group"],
                 tier=c["tier"],
@@ -70,19 +126,42 @@ def seed_geography_and_sources(db: Session) -> Dict[str, int]:
                 is_pilot=c["is_pilot"],
                 data_availability_status=c["status"],
                 data_coverage_score=c["coverage"],
+                real_data_coverage_score=c.get("real_coverage", 0.0),
                 forecast_available=c["forecast_available"],
+                last_verified_date=VERIFIED_REF_DATE,
+                source_attribution="LGD / Census of India 2011 / NHB RESIDEX / MoHUA",
             )
             db.add(existing)
             db.flush()
             new_cities += 1
         else:
+            existing.district_id = dist.id if dist else existing.district_id
+            existing.district_name = c.get("district_name") or existing.district_name
+            existing.metropolitan_region = c.get("metropolitan_region") or existing.metropolitan_region
+            existing.alternative_names = c.get("alternative_names") or existing.alternative_names
+            existing.urban_classification = c.get("urban_classification") or existing.urban_classification
+            if c.get("census_population") is not None:
+                existing.census_population = c["census_population"]
+                existing.census_population_year = c.get("census_population_year")
+            existing.nhb_residex_covered = bool(c.get("nhb_residex_covered", existing.nhb_residex_covered))
+            existing.rbi_hpi_covered = bool(c.get("rbi_hpi_covered", existing.rbi_hpi_covered))
+            existing.smart_city = bool(c.get("smart_city", existing.smart_city))
             existing.region = c["region"]
             existing.city_group = c["city_group"]
             existing.tier = c["tier"]
             existing.is_pilot = c["is_pilot"]
-            existing.data_availability_status = c["status"]
-            existing.data_coverage_score = c["coverage"]
+            if existing.data_availability_status != "verified_data_available":
+                existing.data_availability_status = c["status"]
+                existing.data_coverage_score = c["coverage"]
             existing.forecast_available = c["forecast_available"]
+            existing.last_verified_date = VERIFIED_REF_DATE
+            verified_cnt = (
+                db.query(func.count(MarketObservation.id))
+                .filter(MarketObservation.city_id == existing.id, MarketObservation.is_synthetic.is_(False))
+                .scalar()
+                or 0
+            )
+            existing.real_data_coverage_score = min(1.0, verified_cnt / 40.0) if verified_cnt > 0 else 0.0
             last_ts = (
                 db.query(func.max(MarketObservation.collection_timestamp))
                 .filter(MarketObservation.city_id == existing.id)
@@ -217,8 +296,78 @@ def seed_geography_and_sources(db: Session) -> Dict[str, int]:
             ]
         )
 
+    # Import verified official RBI All-India HPI (Base 2022-23=100) & MoHUA Metro Reference Networks (is_synthetic=False)
+    rbi_src = db.query(DataSource).filter(DataSource.slug == "rbi_dbie").first()
+    if rbi_src:
+        for h in OFFICIAL_RBI_HPI_ALL_INDIA:
+            exists_idx = (
+                db.query(MarketIndex)
+                .filter(
+                    MarketIndex.index_series == "RBI_HPI_ALL_INDIA_2022_23",
+                    MarketIndex.period_date == h["period_date"],
+                )
+                .first()
+            )
+            if not exists_idx:
+                db.add(
+                    MarketIndex(
+                        source_id=rbi_src.id,
+                        city_id=None,
+                        index_name="RBI Official All-India House Price Index",
+                        index_series="RBI_HPI_ALL_INDIA_2022_23",
+                        period_date=h["period_date"],
+                        index_value=float(h["index_value"]),
+                        base_period="FY 2022-23 = 100",
+                        yoy_change_pct=float(h["yoy_change_pct"]),
+                        validation_status="validated",
+                        is_synthetic=False,
+                        data_origin="official_rbi_press_release",
+                        raw_payload_json={"quarter": h["quarter"], "source": "RBI DBIE / Quarterly HPI Release"},
+                    )
+                )
+
+    for metro in OFFICIAL_MOHUA_METRO_INFRA:
+        target_city = city_map.get(metro["city"])
+        if not target_city:
+            continue
+        exists_inf = (
+            db.query(InfrastructureProject)
+            .filter(
+                InfrastructureProject.city_id == target_city.id,
+                InfrastructureProject.name == metro["name"],
+            )
+            .first()
+        )
+        if not exists_inf and rbi_src:
+            db.add(
+                InfrastructureProject(
+                    city_id=target_city.id,
+                    locality_id=None,
+                    source_id=rbi_src.id,
+                    name=metro["name"],
+                    category=metro["category"],
+                    status=metro["status"],
+                    corridor_or_line=metro["corridor"],
+                    impact_radius_km=5.0,
+                    latitude=metro["lat"],
+                    longitude=metro["lon"],
+                    source_url=metro["url"],
+                    verification_status="verified_public_authority",
+                    is_synthetic=False,
+                    data_origin="official_mohua_public_reference",
+                )
+            )
+
     db.commit()
-    return {"states": len(state_map), "cities": len(city_map), "new_cities": new_cities, "new_localities": loc_count}
+    return {
+        "states": len(state_map),
+        "new_states": new_states,
+        "districts": len(district_map),
+        "new_districts": new_districts,
+        "cities": len(city_map),
+        "new_cities": new_cities,
+        "new_localities": loc_count,
+    }
 
 
 def seed_synthetic_demo_data(db: Session) -> Dict[str, int]:

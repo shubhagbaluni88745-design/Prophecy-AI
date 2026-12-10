@@ -4,16 +4,16 @@ from data_engine.geography.india_geo import INDIA_CITIES, INDIA_STATES
 from data_engine.pipeline.demo_generator import seed_geography_and_sources
 
 
-def test_27_indian_cities_and_16_states_seeded():
+def test_national_indian_cities_and_36_states_uts_seeded():
     with SessionLocal() as db:
         states = db.query(State).all()
         cities = db.query(City).all()
-        assert len(states) == len(INDIA_STATES) == 16
-        assert len(cities) == len(INDIA_CITIES) == 27
+        assert len(states) == len(INDIA_STATES) == 36
+        assert len(cities) == len(INDIA_CITIES) == 89
 
         # Coordinates within India's bounding box and unique city names
         names = [c.name for c in cities]
-        assert len(set(names)) == 27
+        assert len(set(names)) == len(INDIA_CITIES)
         for c in cities:
             assert 6.0 <= c.latitude <= 37.0
             assert 68.0 <= c.longitude <= 98.0
@@ -28,7 +28,7 @@ def test_city_coverage_statuses_and_forecast_flags_honest(client):
     resp = client.get("/api/v1/market/cities")
     assert resp.status_code == 200
     body = resp.json()
-    assert body["total"] == 27
+    assert body["total"] == len(INDIA_CITIES) == 89
 
     by_name = {c["name"]: c for c in body["items"]}
     # Group A Pilot
@@ -55,8 +55,9 @@ def test_city_search_filters_and_pin_search(client):
     assert {"Bengaluru", "Hyderabad", "Chennai", "Coimbatore", "Kochi", "Visakhapatnam"}.issubset(south_names)
 
     search_guj = client.get("/api/v1/market/cities?q=Ahmedabad").json()
-    assert search_guj["total"] == 1
-    assert search_guj["items"][0]["state_code"] == "GJ"
+    assert search_guj["total"] >= 1
+    assert any(c["name"] == "Ahmedabad" for c in search_guj["items"])
+    assert all(c["state_code"] == "GJ" for c in search_guj["items"])
 
     pin_res = client.get("/api/v1/localities?q=201309").json()
     assert pin_res["total"] >= 1

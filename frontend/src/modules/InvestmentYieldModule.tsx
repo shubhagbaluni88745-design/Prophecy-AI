@@ -486,7 +486,7 @@ export const InvestmentYieldModule: React.FC<{
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <div>
               <label className="text-slate-400 block mb-1" htmlFor="inv-city">
-                City (27-City Registry)
+                City ({activeGeo?.cities.length || 0}-City Registry)
               </label>
               <select
                 id="inv-city"

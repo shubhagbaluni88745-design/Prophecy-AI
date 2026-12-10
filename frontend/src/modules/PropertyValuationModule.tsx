@@ -258,7 +258,9 @@ export const PropertyValuationModule: React.FC<{
         <form onSubmit={handleSubmit} className="lg:col-span-5 bg-navy-900 border border-slate-800 rounded-lg p-4 space-y-3 text-xs">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-slate-400 mb-1">City (27 Indian Cities)</label>
+              <label className="block text-slate-400 mb-1">
+                City ({coverage?.total_cities || geo?.cities?.length || 0} Indian Cities)
+              </label>
               <select
                 aria-label="Valuation City"
                 value={cityId}

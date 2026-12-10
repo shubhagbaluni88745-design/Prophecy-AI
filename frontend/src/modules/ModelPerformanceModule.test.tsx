@@ -185,7 +185,7 @@ describe("ModelPerformanceModule Phase 2", () => {
     expect(screen.getByText("residential:apartment")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /City Availability \(2\)/i }));
-    expect(screen.getByText(/City-Wise Model Availability Across All 27 Indian Cities/i)).toBeInTheDocument();
+    expect(screen.getByText(/City-Wise Model Availability Across All 2 Tracked Indian Cities/i)).toBeInTheDocument();
     expect(screen.getByText(/Kochi/)).toBeInTheDocument();
     expect(screen.getByText("UNTRAINED")).toBeInTheDocument();
   });

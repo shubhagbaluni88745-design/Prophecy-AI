@@ -48,8 +48,8 @@ def test_phase2_model_scorecard_covers_engines_cities_and_trust_link(client: Tes
     assert anom_model["evaluation"]["precision"] is not None
     assert anom_model["evaluation"]["false_positive_rate"] is not None
 
-    # 27-city coverage matrix
-    assert len(body["city_model_coverage"]) == 27
+    # National city coverage matrix
+    assert len(body["city_model_coverage"]) == 89
     cov_map = {c["city_name"]: c for c in body["city_model_coverage"]}
     assert cov_map["Noida"]["valuation_status"] == "demonstration-only"
     assert cov_map["Noida"]["forecasting_status"] == "demonstration-only"

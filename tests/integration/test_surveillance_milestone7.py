@@ -103,8 +103,13 @@ def test_surveillance_intelligence_infra_and_ai_tool(client: TestClient):
 
     kochi_res = client.get(f"/api/v1/surveillance/intelligence?city_id={kochi['id']}")
     assert kochi_res.status_code == 200
-    assert kochi_res.json()["available"] is False
     assert kochi_res.json()["has_sufficient_trend_history"] is False
+    # City with neither price history nor MoHUA metro reference remains completely unavailable
+    vizag = next(c for c in geo["cities"] if c["name"] == "Visakhapatnam")
+    vizag_res = client.get(f"/api/v1/surveillance/intelligence?city_id={vizag['id']}")
+    assert vizag_res.status_code == 200
+    assert vizag_res.json()["available"] is False
+    assert vizag_res.json()["has_sufficient_trend_history"] is False
 
     # AI Research Assistant invokes analyze_market_surveillance cleanly
     ai_res = client.post(

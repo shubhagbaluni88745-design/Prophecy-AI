@@ -9,7 +9,7 @@ interface CitySelectorProps {
   onSelectCity: (city: CityItem | null) => void;
 }
 
-const REGIONS = ["All", "North", "West", "South", "East", "Central"];
+const REGIONS = ["All", "North", "West", "South", "East", "Central", "North-East", "Islands"];
 
 export const CitySelector: React.FC<CitySelectorProps> = ({
   cities,
@@ -33,7 +33,10 @@ export const CitySelector: React.FC<CitySelectorProps> = ({
       return (
         c.name.toLowerCase().includes(q) ||
         (c.state_name || "").toLowerCase().includes(q) ||
-        (c.region || "").toLowerCase().includes(q)
+        (c.region || "").toLowerCase().includes(q) ||
+        (c.district_name || "").toLowerCase().includes(q) ||
+        (c.metropolitan_region || "").toLowerCase().includes(q) ||
+        (c.alternative_names || []).some((alt) => alt.toLowerCase().includes(q))
       );
     });
   }, [cities, query, regionFilter]);
@@ -143,7 +146,7 @@ export const CitySelector: React.FC<CitySelectorProps> = ({
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search 27 cities by city or state..."
+                placeholder={`Search ${cities.length} Indian cities by name, state, district, or metro...`}
                 className="w-full bg-navy-950 border border-slate-700 rounded pl-8 pr-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-teal-500"
               />
             </div>
@@ -198,9 +201,21 @@ export const CitySelector: React.FC<CitySelectorProps> = ({
                             <AvailabilityBadge status={c.data_availability_status} />
                           </div>
                           <div className="flex items-center justify-between text-[11px] text-slate-400 mt-1">
-                            <span>{c.locality_count ?? 0} localities</span>
-                            <span>{Math.round(c.data_coverage_score * 100)}% coverage</span>
+                            <span>
+                              {c.district_name ? `${c.district_name} • ` : ""}
+                              {c.locality_count ?? 0} loc
+                            </span>
+                            <span>{Math.round(c.data_coverage_score * 100)}%</span>
                           </div>
+                          {(c.metropolitan_region || c.nhb_residex_covered || c.rbi_hpi_covered || c.census_population) && (
+                            <div className="flex flex-wrap gap-1 mt-1 text-[10px] text-slate-500">
+                              {c.nhb_residex_covered && <span className="px-1 rounded bg-navy-900 border border-slate-700 text-teal-300">NHB</span>}
+                              {c.rbi_hpi_covered && <span className="px-1 rounded bg-navy-900 border border-slate-700 text-sky-300">RBI</span>}
+                              {c.census_population ? (
+                                <span>Pop 2011: {(c.census_population / 1e6).toFixed(2)}M</span>
+                              ) : null}
+                            </div>
+                          )}
                         </button>
                       );
                     })}

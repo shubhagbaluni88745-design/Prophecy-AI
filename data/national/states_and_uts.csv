@@ -1,0 +1,37 @@
+id,name,code,region,is_union_territory,lgd_code,census_2011_code,capital,census_2011_population,census_population_year,source_attribution
+31,Andaman and Nicobar Islands,AN,Islands,True,35,35,Sri Vijaya Puram (Port Blair),379944,2011,LGD (lgdirectory.gov.in) / Census of India 2011
+15,Andhra Pradesh,AP,South,False,28,28,Amaravati,,,LGD / Census of India 2011
+17,Arunachal Pradesh,AR,North-East,False,12,12,Itanagar,1382611,2011,LGD (lgdirectory.gov.in) / Census of India 2011
+18,Assam,AS,North-East,False,18,18,Dispur,31169272,2011,LGD (lgdirectory.gov.in) / Census of India 2011
+19,Bihar,BR,East,False,10,10,Patna,103804637,2011,LGD (lgdirectory.gov.in) / Census of India 2011
+11,Chandigarh,CH,North,True,4,04,Chandigarh,1054686,2011,LGD / Census of India 2011
+20,Chhattisgarh,CG,Central,False,22,22,Raipur,25540196,2011,LGD (lgdirectory.gov.in) / Census of India 2011
+32,Dadra and Nagar Haveli and Daman and Diu,DN,West,True,38,00,Daman,585764,2011,LGD (lgdirectory.gov.in) / Census of India 2011
+1,Delhi (NCT),DL,North,True,7,07,New Delhi,16753235,2011,LGD / Census of India 2011
+21,Goa,GA,West,False,30,30,Panaji,1457723,2011,LGD (lgdirectory.gov.in) / Census of India 2011
+10,Gujarat,GJ,West,False,24,24,Gandhinagar,60383628,2011,LGD / Census of India 2011
+3,Haryana,HR,North,False,6,06,Chandigarh,25353081,2011,LGD / Census of India 2011
+22,Himachal Pradesh,HP,North,False,2,02,Shimla,6856509,2011,LGD (lgdirectory.gov.in) / Census of India 2011
+33,Jammu and Kashmir,JK,North,True,1,01,Srinagar / Jammu,,,LGD (lgdirectory.gov.in) / Census of India 2011
+23,Jharkhand,JH,East,False,20,20,Ranchi,32966238,2011,LGD (lgdirectory.gov.in) / Census of India 2011
+5,Karnataka,KA,South,False,29,29,Bengaluru,61130704,2011,LGD / Census of India 2011
+13,Kerala,KL,South,False,32,32,Thiruvananthapuram,33387677,2011,LGD / Census of India 2011
+34,Ladakh,LA,North,True,37,00,Leh,,,LGD (lgdirectory.gov.in) / Census of India 2011
+35,Lakshadweep,LD,Islands,True,31,31,Kavaratti,64429,2011,LGD (lgdirectory.gov.in) / Census of India 2011
+12,Madhya Pradesh,MP,Central,False,23,23,Bhopal,72597565,2011,LGD / Census of India 2011
+4,Maharashtra,MH,West,False,27,27,Mumbai,112372972,2011,LGD / Census of India 2011
+24,Manipur,MN,North-East,False,14,14,Imphal,2721756,2011,LGD (lgdirectory.gov.in) / Census of India 2011
+25,Meghalaya,ML,North-East,False,17,17,Shillong,2964007,2011,LGD (lgdirectory.gov.in) / Census of India 2011
+26,Mizoram,MZ,North-East,False,15,15,Aizawl,1091014,2011,LGD (lgdirectory.gov.in) / Census of India 2011
+27,Nagaland,NL,North-East,False,13,13,Kohima,1980602,2011,LGD (lgdirectory.gov.in) / Census of India 2011
+14,Odisha,OR,East,False,21,21,Bhubaneswar,41947358,2011,LGD / Census of India 2011
+36,Puducherry,PY,South,True,34,34,Puducherry,1244464,2011,LGD (lgdirectory.gov.in) / Census of India 2011
+28,Punjab,PB,North,False,3,03,Chandigarh,27704236,2011,LGD (lgdirectory.gov.in) / Census of India 2011
+8,Rajasthan,RJ,North,False,8,08,Jaipur,68621012,2011,LGD / Census of India 2011
+29,Sikkim,SK,North-East,False,11,11,Gangtok,607688,2011,LGD (lgdirectory.gov.in) / Census of India 2011
+7,Tamil Nadu,TN,South,False,33,33,Chennai,72138958,2011,LGD / Census of India 2011
+6,Telangana,TS,South,False,36,00,Hyderabad,,,LGD / Census of India 2011
+30,Tripura,TR,North-East,False,16,16,Agartala,3671032,2011,LGD (lgdirectory.gov.in) / Census of India 2011
+2,Uttar Pradesh,UP,North,False,9,09,Lucknow,199581477,2011,LGD / Census of India 2011
+16,Uttarakhand,UK,North,False,5,05,Dehradun,10116752,2011,LGD / Census of India 2011
+9,West Bengal,WB,East,False,19,19,Kolkata,91347736,2011,LGD / Census of India 2011

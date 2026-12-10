@@ -141,9 +141,9 @@ describe("LocalityExplorerModule Milestone 2", () => {
     fireEvent.click(satBtn);
     expect(satBtn).toHaveAttribute("aria-pressed", "true");
 
-    // Open searchable 27-city selector and select pending city Kochi
+    // Open searchable national city selector and select pending city Kochi
     fireEvent.click(screen.getByRole("button", { name: /Switch Indian city/i }));
-    const searchInput = screen.getByPlaceholderText(/Search 27 cities/i);
+    const searchInput = screen.getByPlaceholderText(/Indian cities/i);
     fireEvent.change(searchInput, { target: { value: "Kochi" } });
     fireEvent.click(screen.getByRole("button", { name: /Kochi/i }));
 

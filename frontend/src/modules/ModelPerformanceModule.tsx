@@ -278,7 +278,7 @@ export const ModelPerformanceModule: React.FC<{ user: AuthUser | null; geo?: Geo
           { id: "valuation", label: "Valuation (Engine A)" },
           { id: "forecasting", label: "Forecasting (Engine B)" },
           { id: "anomaly", label: "Anomaly Surveillance (Engine C)" },
-          { id: "cities", label: `City Availability (${cityCov.length || 27})` },
+          { id: "cities", label: `City Availability (${cityCov.length})` },
           { id: "drift", label: "Drift Monitoring" },
         ].map((t) => (
           <button
@@ -301,7 +301,7 @@ export const ModelPerformanceModule: React.FC<{ user: AuthUser | null; geo?: Geo
       ) : tab === "cities" ? (
         <div className="bg-navy-900 border border-slate-800 rounded-lg p-4 space-y-3">
           <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-            <MapPin className="w-4 h-4 text-teal-400" /> City-Wise Model Availability Across All 27 Indian Cities
+            <MapPin className="w-4 h-4 text-teal-400" /> City-Wise Model Availability Across All {cityCov.length} Tracked Indian Cities
           </div>
           <div className="overflow-x-auto max-h-96 overflow-y-auto">
             <table className="w-full text-xs text-left">

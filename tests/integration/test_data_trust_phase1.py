@@ -78,8 +78,8 @@ def test_phase1_data_trust_and_provenance_endpoint(client: TestClient):
         "market_forecasts",
     }.issubset(cats)
 
-    # 27-city and 23-locality coverage matrix
-    assert len(body["city_coverage"]) == 27
+    # National city and locality coverage matrix
+    assert len(body["city_coverage"]) == 89
     assert len(body["locality_coverage"]) >= 23
     city_map = {c["city_name"]: c for c in body["city_coverage"]}
     assert city_map["Noida"]["asking_months"] == 42

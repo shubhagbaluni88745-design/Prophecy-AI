@@ -1,0 +1,86 @@
+id,state_id,state_name,state_code,name,lgd_code,census_2011_code,headquarters,created_at
+1,1,Delhi (NCT),DL,New Delhi / NCT,,,Delhi,2026-12-10T18:09:19.044692
+75,2,Uttar Pradesh,UP,Agra,,,Agra,2026-12-10T18:09:19.086811
+2,2,Uttar Pradesh,UP,Gautam Buddha Nagar,,,Noida,2026-12-10T18:09:19.045932
+3,2,Uttar Pradesh,UP,Ghaziabad,,,Ghaziabad,2026-12-10T18:09:19.046497
+73,2,Uttar Pradesh,UP,Kanpur Nagar,,,Kanpur,2026-12-10T18:09:19.085718
+20,2,Uttar Pradesh,UP,Lucknow,,,Lucknow,2026-12-10T18:09:19.056186
+6,2,Uttar Pradesh,UP,Meerut,,,Meerut,2026-12-10T18:09:19.048174
+76,2,Uttar Pradesh,UP,Prayagraj,,,Prayagraj,2026-12-10T18:09:19.087415
+74,2,Uttar Pradesh,UP,Varanasi,,,Varanasi,2026-12-10T18:09:19.086271
+5,3,Haryana,HR,Faridabad,,,Faridabad,2026-12-10T18:09:19.047644
+4,3,Haryana,HR,Gurugram,,,Gurugram,2026-12-10T18:09:19.047070
+54,4,Maharashtra,MH,Chhatrapati Sambhajinagar,,,Chhatrapati Sambhajinagar,2026-12-10T18:09:19.075858
+7,4,Maharashtra,MH,Mumbai City / Mumbai Suburban,,,Mumbai,2026-12-10T18:09:19.048702
+24,4,Maharashtra,MH,Nagpur,,,Nagpur,2026-12-10T18:09:19.058787
+30,4,Maharashtra,MH,Nashik,,,Nashik,2026-12-10T18:09:19.062148
+17,4,Maharashtra,MH,Palghar,,,Vasai-Virar,2026-12-10T18:09:19.054423
+8,4,Maharashtra,MH,Pune,,,Pune,2026-12-10T18:09:19.049253
+55,4,Maharashtra,MH,Solapur,,,Solapur,2026-12-10T18:09:19.076458
+15,4,Maharashtra,MH,Thane,,,Thane,2026-12-10T18:09:19.053295
+16,4,Maharashtra,MH,Thane / Raigad,,,Navi Mumbai,2026-12-10T18:09:19.053892
+9,5,Karnataka,KA,Bengaluru Urban,,,Bengaluru,2026-12-10T18:09:19.049800
+47,5,Karnataka,KA,Dakshina Kannada,,,Mangaluru,2026-12-10T18:09:19.071697
+48,5,Karnataka,KA,Dharwad,,,Hubballi-Dharwad,2026-12-10T18:09:19.072361
+46,5,Karnataka,KA,Mysuru,,,Mysuru,2026-12-10T18:09:19.071051
+10,6,Telangana,TS,Hyderabad,,,Hyderabad,2026-12-10T18:09:19.050328
+11,7,Tamil Nadu,TN,Chennai,,,Chennai,2026-12-10T18:09:19.050938
+25,7,Tamil Nadu,TN,Coimbatore,,,Coimbatore,2026-12-10T18:09:19.059302
+68,7,Tamil Nadu,TN,Madurai,,,Madurai,2026-12-10T18:09:19.083230
+70,7,Tamil Nadu,TN,Salem,,,Salem,2026-12-10T18:09:19.084232
+69,7,Tamil Nadu,TN,Tiruchirappalli,,,Tiruchirappalli,2026-12-10T18:09:19.083733
+71,7,Tamil Nadu,TN,Tiruppur,,,Tiruppur,2026-12-10T18:09:19.084724
+19,8,Rajasthan,RJ,Jaipur,,,Jaipur,2026-12-10T18:09:19.055511
+64,8,Rajasthan,RJ,Jodhpur,,,Jodhpur,2026-12-10T18:09:19.081061
+65,8,Rajasthan,RJ,Kota,,,Kota,2026-12-10T18:09:19.081666
+66,8,Rajasthan,RJ,Udaipur,,,Udaipur,2026-12-10T18:09:19.082196
+77,9,West Bengal,WB,Darjeeling / Jalpaiguri,,,Siliguri,2026-12-10T18:09:19.088128
+18,9,West Bengal,WB,Howrah,,,Howrah,2026-12-10T18:09:19.054951
+12,9,West Bengal,WB,Kolkata,,,Kolkata,2026-12-10T18:09:19.051576
+78,9,West Bengal,WB,Paschim Bardhaman,,,Asansol,2026-12-10T18:09:19.088983
+13,10,Gujarat,GJ,Ahmedabad,,,Ahmedabad,2026-12-10T18:09:19.052139
+43,10,Gujarat,GJ,Gandhinagar,,,Gandhinagar,2026-12-10T18:09:19.069497
+42,10,Gujarat,GJ,Rajkot,,,Rajkot,2026-12-10T18:09:19.068962
+14,10,Gujarat,GJ,Surat,,,Surat,2026-12-10T18:09:19.052722
+41,10,Gujarat,GJ,Vadodara,,,Vadodara,2026-12-10T18:09:19.068410
+21,11,Chandigarh,CH,Chandigarh,,,Chandigarh,2026-12-10T18:09:19.056842
+23,12,Madhya Pradesh,MP,Bhopal,,,Bhopal,2026-12-10T18:09:19.058267
+53,12,Madhya Pradesh,MP,Gwalior,,,Gwalior,2026-12-10T18:09:19.075311
+22,12,Madhya Pradesh,MP,Indore,,,Indore,2026-12-10T18:09:19.057663
+52,12,Madhya Pradesh,MP,Jabalpur,,,Jabalpur,2026-12-10T18:09:19.074724
+26,13,Kerala,KL,Ernakulam,,,Kochi,2026-12-10T18:09:19.059815
+50,13,Kerala,KL,Kozhikode,,,Kozhikode,2026-12-10T18:09:19.073638
+49,13,Kerala,KL,Thiruvananthapuram,,,Thiruvananthapuram,2026-12-10T18:09:19.073032
+51,13,Kerala,KL,Thrissur,,,Thrissur,2026-12-10T18:09:19.074184
+27,14,Odisha,OR,Khordha,,,Bhubaneswar,2026-12-10T18:09:19.060373
+60,14,Odisha,OR,Sundargarh,,,Rourkela,2026-12-10T18:09:19.078986
+31,15,Andhra Pradesh,AP,Guntur,,,Amaravati,2026-12-10T18:09:19.062665
+32,15,Andhra Pradesh,AP,NTR (Krishna),,,Vijayawada,2026-12-10T18:09:19.063214
+33,15,Andhra Pradesh,AP,Tirupati,,,Tirupati,2026-12-10T18:09:19.063761
+28,15,Andhra Pradesh,AP,Visakhapatnam,,,Visakhapatnam,2026-12-10T18:09:19.061008
+29,16,Uttarakhand,UK,Dehradun,,,Dehradun,2026-12-10T18:09:19.061604
+34,17,Arunachal Pradesh,AR,Papum Pare,,,Itanagar,2026-12-10T18:09:19.064305
+35,18,Assam,AS,Kamrup Metropolitan,,,Guwahati,2026-12-10T18:09:19.064854
+36,19,Bihar,BR,Patna,,,Patna,2026-12-10T18:09:19.065423
+38,20,Chhattisgarh,CG,Bilaspur,,,Bilaspur,2026-12-10T18:09:19.066660
+39,20,Chhattisgarh,CG,Durg,,,Bhilai,2026-12-10T18:09:19.067179
+37,20,Chhattisgarh,CG,Raipur,,,Raipur,2026-12-10T18:09:19.065983
+40,21,Goa,GA,North Goa,,,Panaji,2026-12-10T18:09:19.067792
+44,22,Himachal Pradesh,HP,Shimla,,,Shimla,2026-12-10T18:09:19.070041
+45,23,Jharkhand,JH,Ranchi,,,Ranchi,2026-12-10T18:09:19.070560
+56,24,Manipur,MN,Imphal West,,,Imphal,2026-12-10T18:09:19.076981
+57,25,Meghalaya,ML,East Khasi Hills,,,Shillong,2026-12-10T18:09:19.077484
+58,26,Mizoram,MZ,Aizawl,,,Aizawl,2026-12-10T18:09:19.077989
+59,27,Nagaland,NL,Kohima,,,Kohima,2026-12-10T18:09:19.078482
+62,28,Punjab,PB,Amritsar,,,Amritsar,2026-12-10T18:09:19.080044
+63,28,Punjab,PB,Jalandhar,,,Jalandhar,2026-12-10T18:09:19.080539
+61,28,Punjab,PB,Ludhiana,,,Ludhiana,2026-12-10T18:09:19.079549
+67,29,Sikkim,SK,Gangtok,,,Gangtok,2026-12-10T18:09:19.082722
+72,30,Tripura,TR,West Tripura,,,Agartala,2026-12-10T18:09:19.085227
+79,31,Andaman and Nicobar Islands,AN,South Andaman,,,Sri Vijaya Puram,2026-12-10T18:09:19.090130
+80,32,Dadra and Nagar Haveli and Daman and Diu,DN,Daman,,,Daman,2026-12-10T18:09:19.091438
+82,33,Jammu and Kashmir,JK,Jammu,,,Jammu,2026-12-10T18:09:19.093642
+81,33,Jammu and Kashmir,JK,Srinagar,,,Srinagar,2026-12-10T18:09:19.092571
+83,34,Ladakh,LA,Leh,,,Leh,2026-12-10T18:09:19.094207
+84,35,Lakshadweep,LD,Lakshadweep,,,Kavaratti,2026-12-10T18:09:19.094780
+85,36,Puducherry,PY,Puducherry,,,Puducherry,2026-12-10T18:09:19.095397
