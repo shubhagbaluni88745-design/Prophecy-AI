@@ -1,0 +1,240 @@
+import React, { useEffect, useState } from "react";
+import {
+  CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { apiFetch, formatPSF } from "../api/client";
+import { Badge, OriginBadge } from "../components/Badge";
+import { GeoHierarchy } from "../types/api";
+
+interface TrendsResponse {
+  series: Array<{
+    period_date: string;
+    asking_median_psf_inr: number | null;
+    registered_median_psf_inr: number | null;
+    listing_count: number;
+    transaction_count: number;
+    data_origin: string;
+    is_synthetic: boolean;
+  }>;
+  sources: Array<{ name: string; slug: string; status: string; license_notes: string }>;
+}
+
+interface CompareResponse {
+  comparisons: Array<{
+    locality_id: number;
+    locality: string;
+    city: string;
+    asking_psf_inr: number;
+    registered_psf_inr: number | null;
+    yoy_change_pct: number | null;
+    qoq_change_pct: number | null;
+    data_coverage_score: number;
+    infrastructure_projects_count: number;
+    data_origin: string;
+  }>;
+}
+
+export const MarketIntelligenceModule: React.FC<{ geo: GeoHierarchy | null }> = ({ geo }) => {
+  const [stateId, setStateId] = useState<string>("");
+  const [cityId, setCityId] = useState<string>("");
+  const [localityId, setLocalityId] = useState<string>("");
+  const [compareLocId, setCompareLocId] = useState<string>("");
+  const [category, setCategory] = useState<string>("apartment");
+  const [trends, setTrends] = useState<TrendsResponse | null>(null);
+  const [comparison, setComparison] = useState<CompareResponse | null>(null);
+
+  const cities = (geo?.cities || []).filter((c) => !stateId || c.state_id === Number(stateId));
+  const localities = (geo?.localities || []).filter((l) => !cityId || l.city_id === Number(cityId));
+
+  useEffect(() => {
+    if (geo && !cityId) {
+      const noida = geo.cities.find((c) => c.name === "Noida");
+      if (noida) {
+        setStateId(String(noida.state_id));
+        setCityId(String(noida.id));
+      }
+    }
+  }, [geo, cityId]);
+
+  useEffect(() => {
+    const params = new URLSearchParams({ property_category: category });
+    if (stateId) params.set("state_id", stateId);
+    if (cityId) params.set("city_id", cityId);
+    if (localityId) params.set("locality_id", localityId);
+    apiFetch<TrendsResponse>(`/market/trends?${params.toString()}`).then(setTrends).catch(() => {});
+  }, [stateId, cityId, localityId, category]);
+
+  useEffect(() => {
+    const ids = [localityId, compareLocId].filter(Boolean);
+    if (ids.length > 0) {
+      const p = new URLSearchParams({ property_category: category });
+      ids.forEach((id) => p.append("locality_ids", id));
+      apiFetch<CompareResponse>(`/market/compare?${p.toString()}`).then(setComparison).catch(() => {});
+    } else {
+      setComparison(null);
+    }
+  }, [localityId, compareLocId, category]);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h1 className="text-xl font-semibold text-slate-50">Market Intelligence</h1>
+          <p className="text-xs text-slate-400">
+            Separate tracking of asking listing prices, registered transaction prices, and source provenance
+          </p>
+        </div>
+        <OriginBadge origin={trends?.series[0]?.data_origin || "synthetic_demo"} isSynthetic={trends?.series[0]?.is_synthetic ?? true} />
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 bg-navy-900 border border-slate-800 rounded-lg p-4">
+        <div>
+          <label className="block text-[11px] text-slate-400 mb-1">State / UT</label>
+          <select
+            value={stateId}
+            onChange={(e) => {
+              setStateId(e.target.value);
+              setCityId("");
+              setLocalityId("");
+            }}
+            className="w-full bg-navy-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100"
+          >
+            <option value="">All States</option>
+            {geo?.states.map((s) => (
+              <option key={s.id} value={s.id}>{s.name}</option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-[11px] text-slate-400 mb-1">City</label>
+          <select
+            value={cityId}
+            onChange={(e) => {
+              setCityId(e.target.value);
+              setLocalityId("");
+            }}
+            className="w-full bg-navy-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100"
+          >
+            <option value="">All Cities</option>
+            {cities.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name} {c.is_pilot ? "(Pilot)" : "(Expansion)"}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-[11px] text-slate-400 mb-1">Locality</label>
+          <select
+            value={localityId}
+            onChange={(e) => setLocalityId(e.target.value)}
+            className="w-full bg-navy-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100"
+          >
+            <option value="">City Aggregate</option>
+            {localities.map((l) => (
+              <option key={l.id} value={l.id}>{l.name}</option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-[11px] text-slate-400 mb-1">Compare Locality</label>
+          <select
+            value={compareLocId}
+            onChange={(e) => setCompareLocId(e.target.value)}
+            className="w-full bg-navy-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100"
+          >
+            <option value="">None</option>
+            {geo?.localities.map((l) => (
+              <option key={l.id} value={l.id}>{l.name}</option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-[11px] text-slate-400 mb-1">Property Category</label>
+          <select
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+            className="w-full bg-navy-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100"
+          >
+            <option value="apartment">Apartment</option>
+            <option value="builder_floor">Builder Floor</option>
+          </select>
+        </div>
+      </div>
+
+      <div className="bg-navy-900 border border-slate-800 rounded-lg p-4">
+        <h2 className="text-sm font-semibold text-slate-100 mb-3">
+          Asking Price vs Registered Transaction Trajectory (₹/sqft)
+        </h2>
+        <div className="h-80">
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={trends?.series || []}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+              <XAxis dataKey="period_date" tick={{ fill: "#94a3b8", fontSize: 11 }} tickFormatter={(v) => v.slice(0, 7)} />
+              <YAxis tick={{ fill: "#94a3b8", fontSize: 11 }} domain={["auto", "auto"]} />
+              <Tooltip
+                contentStyle={{ backgroundColor: "#0f172a", borderColor: "#1e293b", fontSize: 12 }}
+                formatter={(v: number) => [formatPSF(v), ""]}
+              />
+              <Legend wrapperStyle={{ fontSize: 12 }} />
+              <Line type="monotone" dataKey="asking_median_psf_inr" name="Asking Median (₹/sqft)" stroke="#14b8a6" strokeWidth={2} dot={false} />
+              <Line type="monotone" dataKey="registered_median_psf_inr" name="Registered Txn Median (₹/sqft)" stroke="#38bdf8" strokeWidth={2} strokeDasharray="5 4" dot={false} />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+
+      {comparison && comparison.comparisons.length > 0 && (
+        <div className="bg-navy-900 border border-slate-800 rounded-lg p-4">
+          <h2 className="text-sm font-semibold text-slate-100 mb-3">Locality Side-by-Side Comparison</h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {comparison.comparisons.map((c) => (
+              <div key={c.locality_id} className="p-3.5 rounded bg-navy-950 border border-slate-800 space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="font-semibold text-slate-100">{c.locality}, {c.city}</div>
+                  <OriginBadge origin={c.data_origin} isSynthetic={c.data_origin === "synthetic_demo"} />
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div>Asking Median: <span className="font-mono text-teal-300">{formatPSF(c.asking_psf_inr)}</span></div>
+                  <div>Registered Median: <span className="font-mono text-sky-300">{formatPSF(c.registered_psf_inr)}</span></div>
+                  <div>YoY Change: <span className="font-mono">{c.yoy_change_pct ?? "—"}%</span></div>
+                  <div>Coverage: <span className="font-mono">{Math.round(c.data_coverage_score * 100)}%</span></div>
+                  <div>Infra Projects: <span className="font-mono">{c.infrastructure_projects_count}</span></div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="bg-navy-900 border border-slate-800 rounded-lg p-4">
+        <h2 className="text-sm font-semibold text-slate-100 mb-3">Registered Official & Market Data Sources</h2>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {(trends?.sources || []).map((s) => (
+            <div key={s.slug} className="p-3 rounded bg-navy-950/70 border border-slate-800 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-slate-200">{s.name}</span>
+                <Badge
+                  label={s.status.toUpperCase()}
+                  tone={s.status === "connected" ? "emerald" : s.status === "demonstration_mode" ? "amber" : "slate"}
+                />
+              </div>
+              <p className="text-slate-400 mt-1">{s.license_notes}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};

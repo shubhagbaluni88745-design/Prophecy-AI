@@ -1,0 +1,72 @@
+from typing import Any, Dict, List, Optional
+from pydantic import BaseModel, Field, field_validator
+
+
+class UserRegisterRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=255)
+    full_name: str = Field(..., min_length=2, max_length=160)
+    password: str = Field(..., min_length=8, max_length=128)
+
+
+class UserLoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"
+    user: Dict[str, Any]
+
+
+class PropertyValuationRequest(BaseModel):
+    state_id: Optional[int] = None
+    city_id: Optional[int] = None
+    locality_id: int = Field(..., ge=1)
+    property_type: str = Field(default="apartment")
+    built_up_area_sqft: float = Field(..., gt=150, le=50000)
+    carpet_area_sqft: Optional[float] = Field(default=None, gt=100, le=50000)
+    bedrooms: int = Field(..., ge=1, le=12)
+    bathrooms: int = Field(..., ge=1, le=12)
+    property_age_years: float = Field(default=2.0, ge=0.0, le=100.0)
+    floor_number: int = Field(default=3, ge=0, le=120)
+    total_floors: int = Field(default=12, ge=1, le=120)
+    parking_available: bool = True
+    condition: str = Field(default="good")
+    amenities: Dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("carpet_area_sqft")
+    @classmethod
+    def check_carpet_area(cls, v, info):
+        built = info.data.get("built_up_area_sqft")
+        if v is not None and built is not None and v > built:
+            raise ValueError("carpet_area_sqft cannot exceed built_up_area_sqft")
+        return v
+
+    @field_validator("floor_number")
+    @classmethod
+    def check_floor(cls, v, info):
+        total = info.data.get("total_floors")
+        if total is not None and v > total:
+            raise ValueError("floor_number cannot exceed total_floors")
+        return v
+
+
+class AlertCreateRequest(BaseModel):
+    name: str = Field(..., min_length=3, max_length=180)
+    city_id: Optional[int] = None
+    locality_id: Optional[int] = None
+    alert_type: str = Field(default="price_movement")
+    condition_metric: str = Field(default="qoq_change_pct")
+    condition_operator: str = Field(default=">", pattern="^(>|>=|<|<=)$")
+    threshold_value: float = Field(..., ge=-100.0, le=1000000.0)
+
+
+class AgentQueryRequest(BaseModel):
+    query: str = Field(..., min_length=2, max_length=1200)
+    session_id: Optional[str] = Field(default=None, max_length=80)
+
+
+class AnomalyStatusUpdate(BaseModel):
+    status: str = Field(..., pattern="^(open|reviewed|dismissed)$")
