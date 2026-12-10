@@ -3,6 +3,7 @@
 import os
 import sqlite3
 import subprocess
+import sys
 import tempfile
 
 import pytest
@@ -20,7 +21,12 @@ def test_phase9_alembic_upgrade_downgrade_on_fresh_database():
         db_url = "sqlite:///" + tf.name.replace("\\", "/")
         env = {**os.environ, "DATABASE_URL": db_url}
 
-        up = subprocess.run([".\\.venv\\Scripts\\alembic.exe", "upgrade", "head"], env=env, capture_output=True, text=True)
+        up = subprocess.run(
+            [sys.executable, "-m", "alembic", "upgrade", "head"],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
         assert up.returncode == 0, up.stderr
 
         conn = sqlite3.connect(tf.name)
@@ -33,7 +39,12 @@ def test_phase9_alembic_upgrade_downgrade_on_fresh_database():
             assert expected in tables
 
         # Downgrade Phase 7/8 migration and verify clean removal, then re-upgrade
-        down = subprocess.run([".\\.venv\\Scripts\\alembic.exe", "downgrade", "e47d0b581e2a"], env=env, capture_output=True, text=True)
+        down = subprocess.run(
+            [sys.executable, "-m", "alembic", "downgrade", "e47d0b581e2a"],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
         assert down.returncode == 0, down.stderr
         conn = sqlite3.connect(tf.name)
         after_down = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -41,7 +52,12 @@ def test_phase9_alembic_upgrade_downgrade_on_fresh_database():
         assert "market_scenarios" not in after_down
         assert "user_preferences" not in after_down
 
-        up2 = subprocess.run([".\\.venv\\Scripts\\alembic.exe", "upgrade", "head"], env=env, capture_output=True, text=True)
+        up2 = subprocess.run(
+            [sys.executable, "-m", "alembic", "upgrade", "head"],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
         assert up2.returncode == 0, up2.stderr
     finally:
         if os.path.exists(tf.name):
@@ -128,9 +144,9 @@ def test_phase9_ssrf_guard_and_log_secret_redaction():
     # Blocked internal/metadata/non-http schemes
     for bad_url in (
         "http://127.0.0.1:8000/secret",
-        "http://169.254.169.254/latest/meta-data/",
+        "http://169.254.169.254/latest/meta-data",
         "http://10.0.0.5/internal",
-        "http://localhost:5432/",
+        "http://localhost:5432",
         "https://metadata.google.internal/computeMetadata",
         "file:///etc/passwd",
     ):
