@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -32,6 +33,10 @@ from data_engine.pipeline.validator import (
 )
 
 
+def _json_safe(payload: Any) -> Any:
+    return json.loads(json.dumps(payload, default=str)) if payload is not None else None
+
+
 def _quarantine_record(
     db: Session,
     run_id: int,
@@ -44,6 +49,7 @@ def _quarantine_record(
     city_id: Optional[int] = None,
     locality_id: Optional[int] = None,
 ) -> None:
+    safe_payload = _json_safe(raw_payload)
     issues_json = [{"check_name": i.check_name, "severity": i.severity, "details": i.details} for i in issues]
     db.add(
         QuarantinedRecord(
@@ -55,7 +61,7 @@ def _quarantine_record(
             locality_id=locality_id,
             rejection_reason=rejection_reason[:180],
             validation_issues_json=issues_json,
-            raw_payload_json=raw_payload,
+            raw_payload_json=safe_payload,
         )
     )
     db.add(
@@ -68,7 +74,7 @@ def _quarantine_record(
             status="quarantined",
             severity=issues[0].severity if issues else "high",
             details=rejection_reason,
-            raw_payload_json=raw_payload,
+            raw_payload_json=safe_payload,
         )
     )
 
@@ -323,7 +329,7 @@ def ingest_rental_batch(
                 data_origin=origin,
                 source_reference=str(rec.get("source_reference") or "")[:240],
                 license_classification="fixture_test" if is_fix else str(rec.get("license_classification", "commercial_licensed")),
-                raw_payload_json=rec,
+                raw_payload_json=_json_safe(rec),
             )
         )
         accepted += 1

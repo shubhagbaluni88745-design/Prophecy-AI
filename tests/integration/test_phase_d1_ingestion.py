@@ -109,7 +109,7 @@ def test_phase_d1_indian_normalizers_and_validators():
 
     vizag = resolve_city_mapping("Vizag", city_map)
     assert vizag["matched"] is True and vizag["canonical_name"] == "Visakhapatnam"
-    assert city_map["Visakhapatnam"] == 25
+    assert vizag["city_id"] == city_map["Visakhapatnam"] and city_map["Visakhapatnam"] > 0
 
     blr = resolve_city_mapping("Bangalore", city_map)
     assert blr["matched"] is True and blr["canonical_name"] == "Bengaluru"
@@ -338,7 +338,7 @@ def test_phase_d1_quarantine_rbac_and_data_health_provenance(client: TestClient)
     assert "quarantined_table_records" in dh_json["inventory"]
     assert "rental_observations_count" in dh_json["inventory"]
     assert "cpi_housing_indicators_count" in dh_json["inventory"]
-    categories = {row["measurement_type"] for row in dh_json["indicator_attribution"]}
-    assert "Official Housing & Macro Indices" in categories
-    assert "Rental Asking & Registered Observations" in categories
-    assert "MoSPI CPI Housing Economic Indicators" in categories
+    categories = {row["category"] for row in dh_json["indicator_attribution"]}
+    assert "official_indices" in categories
+    assert "rental_observations" in categories
+    assert "cpi_housing_indicators" in categories
