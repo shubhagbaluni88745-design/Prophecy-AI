@@ -191,14 +191,17 @@ export const PropertyValuationModule: React.FC<{
             Chronologically validated ML regression with city-level gating, conformal prediction intervals & SHAP explanations
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           {coverage && (
             <Badge
               label={`${coverage.modeled_city_count} / ${coverage.total_cities} CITIES MODELED`}
               tone="teal"
             />
           )}
-          {result?.is_simulated_estimate && <Badge label="DEMO MODEL ESTIMATE" tone="amber" />}
+          {coverage?.active_model?.training_data_origin?.includes("synthetic") && (
+            <Badge label="DEMO_ONLY (SYNTHETIC NCR)" tone="amber" />
+          )}
+          {result?.is_simulated_estimate && <Badge label="DEMO_ONLY ESTIMATE" tone="amber" />}
         </div>
       </div>
 
@@ -211,7 +214,7 @@ export const PropertyValuationModule: React.FC<{
             className="w-full flex items-center justify-between text-slate-200 font-medium"
           >
             <span>
-              City-Wise Model Availability & Holdout Metrics ({coverage.modeled_city_count} Pilot NCR Cities Validated •{" "}
+              City-Wise Model Availability & Holdout Metrics ({coverage.modeled_city_count} NCR Pilot Cities [DEMO_ONLY] •{" "}
               {coverage.total_cities - coverage.modeled_city_count} Expansion Cities Gated)
             </span>
             <ChevronDown className={`w-4 h-4 transition-transform ${showCoverageTable ? "rotate-180" : ""}`} />
@@ -240,7 +243,18 @@ export const PropertyValuationModule: React.FC<{
                       <td className="py-1.5 pr-2 text-right font-mono">{c.city_holdout_metrics ? `${c.city_holdout_metrics.mape}%` : "—"}</td>
                       <td className="py-1.5">
                         {c.valuation_model_available ? (
-                          <Badge label={`READY (${c.model_name})`} tone="teal" />
+                          <Badge
+                            label={
+                              c.training_data_origin === "synthetic_demo" || c.data_availability_status === "demonstration_data_only"
+                                ? `DEMO_ONLY (${c.model_name})`
+                                : `READY (${c.model_name})`
+                            }
+                            tone={
+                              c.training_data_origin === "synthetic_demo" || c.data_availability_status === "demonstration_data_only"
+                                ? "amber"
+                                : "teal"
+                            }
+                          />
                         ) : (
                           <span className="text-slate-400">{c.unavailable_reason}</span>
                         )}
@@ -276,9 +290,14 @@ export const PropertyValuationModule: React.FC<{
                   const id = c.city_id ?? c.id;
                   const name = c.city_name ?? c.name;
                   const ready = c.valuation_model_available ?? c.is_pilot;
+                  const isDemo =
+                    ready &&
+                    (c.training_data_origin === "synthetic_demo" ||
+                      c.data_availability_status === "demonstration_data_only" ||
+                      c.is_pilot);
                   return (
                     <option key={id} value={id}>
-                      {name} {ready ? "(Model Ready)" : "(No Model)"}
+                      {name} {ready ? (isDemo ? "(DEMO_ONLY — Synthetic)" : "(Model Ready)") : "(No Model)"}
                     </option>
                   );
                 })}
@@ -310,6 +329,19 @@ export const PropertyValuationModule: React.FC<{
               <span>{selectedCoverageCity.unavailable_reason}</span>
             </div>
           )}
+
+          {selectedCoverageCity &&
+            selectedCoverageCity.valuation_model_available &&
+            (selectedCoverageCity.training_data_origin === "synthetic_demo" ||
+              selectedCoverageCity.data_availability_status === "demonstration_data_only") && (
+              <div className="p-2.5 rounded bg-amber-950/30 border border-amber-700/40 text-amber-200 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+                <span>
+                  DEMO_ONLY Coverage ({selectedCoverageCity.city_name}): Trained solely on synthetic_demo residential
+                  listings and not validated against verified real property transactions.
+                </span>
+              </div>
+            )}
 
           <div className="grid grid-cols-3 gap-2">
             <div>
@@ -452,6 +484,18 @@ export const PropertyValuationModule: React.FC<{
           ) : (
             <>
               <div className="bg-navy-900 border border-slate-800 rounded-lg p-4">
+                {result.is_simulated_estimate && (
+                  <div className="mb-3 p-2.5 rounded bg-amber-950/40 border border-amber-600/50 text-xs text-amber-200 flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                      <span>
+                        <strong>DEMO_ONLY Prediction ({result.city}):</strong> Generated by a synthetic-data model
+                        ({result.model_info.training_data_origin}); not validated against real registered transactions.
+                      </span>
+                    </div>
+                    <OriginBadge origin={result.model_info.training_data_origin} />
+                  </div>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div>
                     <div className="text-[11px] text-slate-400 uppercase">Estimated Value</div>

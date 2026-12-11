@@ -105,10 +105,15 @@ describe("PropertyValuationModule Milestone 4", () => {
   it("displays modeled valuation with SHAP disclaimer and refuses unmodeled cities cleanly", async () => {
     render(<PropertyValuationModule geo={MOCK_GEO} />);
     expect(await screen.findByText(/5 \/ 27 CITIES MODELED/i)).toBeInTheDocument();
+    expect(screen.getByText(/DEMO_ONLY \(SYNTHETIC NCR\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Noida \(DEMO_ONLY — Synthetic\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Mumbai \(No Model\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/DEMO_ONLY Coverage \(Noida\):/i)).toBeInTheDocument();
 
-    // Submit Noida valuation
+    // Submit Noida valuation -> clearly distinguishes demo/synthetic predictions from real transactions
     fireEvent.click(screen.getByRole("button", { name: /Estimate Property Valuation/i }));
-    expect(await screen.findByText(/ASSOCIATION ≠ CAUSATION/i)).toBeInTheDocument();
+    expect(await screen.findByText(/DEMO_ONLY Prediction \(Noida\):/i)).toBeInTheDocument();
+    expect(screen.getByText(/ASSOCIATION ≠ CAUSATION/i)).toBeInTheDocument();
     expect(screen.getByText(/Noida Holdout MAE/i)).toBeInTheDocument();
 
     // Switch to Mumbai -> shows warning & unavailable response on submit

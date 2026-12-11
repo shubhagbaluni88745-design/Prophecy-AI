@@ -42,6 +42,17 @@ def test_national_states_uts_districts_and_search(client: TestClient):
     assert cities_by_name["Leh"]["real_data_coverage_score"] == 0.0
     assert cities_by_name["Leh"]["data_availability_status"] == "data_collection_pending"
 
+    # Visakhapatnam NHB RESIDEX coverage corrected without duplicates or mutating sibling AP/other flags
+    vizag_matches = [c for c in body["cities"] if c["name"] == "Visakhapatnam"]
+    assert len(vizag_matches) == 1
+    assert vizag_matches[0]["state_name"] == "Andhra Pradesh"
+    assert vizag_matches[0]["nhb_residex_covered"] is True
+    assert cities_by_name["Vijayawada"]["nhb_residex_covered"] is True
+    assert cities_by_name["Amaravati"]["nhb_residex_covered"] is False
+    assert cities_by_name["Tirupati"]["nhb_residex_covered"] is False
+    assert cities_by_name["Shimla"]["nhb_residex_covered"] is False
+    assert cities_by_name["Surat"]["nhb_residex_covered"] is True
+
 
 def test_verified_reference_indicators_and_zero_fabricated_metrics_for_new_cities(client: TestClient):
     # Ensure official indicators can be seeded idempotently into isolated test DB

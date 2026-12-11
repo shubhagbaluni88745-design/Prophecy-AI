@@ -51,11 +51,43 @@ def test_phase2_model_scorecard_covers_engines_cities_and_trust_link(client: Tes
     # National city coverage matrix
     assert len(body["city_model_coverage"]) == 89
     cov_map = {c["city_name"]: c for c in body["city_model_coverage"]}
-    assert cov_map["Noida"]["valuation_status"] == "demonstration-only"
-    assert cov_map["Noida"]["forecasting_status"] == "demonstration-only"
-    assert cov_map["Mumbai"]["valuation_status"] == "unavailable"
-    assert cov_map["Mumbai"]["forecasting_status"] == "unavailable"
+    for ncr in ("Delhi", "Noida", "Greater Noida", "Ghaziabad", "Gurugram"):
+        assert cov_map[ncr]["valuation_status"] == "demonstration-only"
+        assert cov_map[ncr]["forecasting_status"] == "demonstration-only"
+        assert cov_map[ncr]["surveillance_status"] == "demonstration-only"
+
+    # Mumbai, Pune, Bengaluru have synthetic partial history only -> NEVER classified as "trained"
+    for partial_city in ("Mumbai", "Pune", "Bengaluru"):
+        assert cov_map[partial_city]["valuation_status"] == "unavailable"
+        assert cov_map[partial_city]["forecasting_status"] == "unavailable"
+        assert cov_map[partial_city]["surveillance_status"] == "unvalidated"
+        assert cov_map[partial_city]["surveillance_status"] != "trained"
+
     assert cov_map["Kochi"]["valuation_status"] == "unavailable"
+    assert cov_map["Kochi"]["surveillance_status"] == "unavailable"
+
+    # No city in the entire 89-city registry may ever report "trained" when zero verified streams exist
+    assert all(
+        c["valuation_status"] != "trained"
+        and c["forecasting_status"] != "trained"
+        and c["surveillance_status"] != "trained"
+        for c in body["city_model_coverage"]
+    )
+
+    # Even if an Engine C anomaly record is queried without any registered anomaly model, status stays unvalidated (never trained)
+    with SessionLocal() as db:
+        from ml_engine.reliability.monitor import evaluate_model_drift_and_health
+
+        db.query(ModelRegistry).filter(ModelRegistry.engine_type == "anomaly").delete()
+        db.commit()
+        no_anom = evaluate_model_drift_and_health(db)
+        no_anom_map = {c["city_name"]: c for c in no_anom["city_model_coverage"]}
+        assert no_anom_map["Noida"]["surveillance_status"] == "unvalidated"
+        assert no_anom_map["Mumbai"]["surveillance_status"] == "unvalidated"
+        # Restore Engine C registration via normal detector scan so downstream tests see baseline state
+        from ml_engine.anomaly.detector import run_anomaly_detection
+
+        run_anomaly_detection(db)
 
     # Phase 1 Data Trust Link
     trust = body["data_trust_link"]

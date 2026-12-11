@@ -282,44 +282,104 @@ def evaluate_model_drift_and_health(
             }
         )
 
-    # 27-City Unified Model Availability Matrix
+    # National Multi-City Unified Model Availability Matrix
     states_map = {s.id: s for s in db.query(State).all()}
     cities = db.query(City).order_by(City.is_pilot.desc(), City.data_coverage_score.desc(), City.name.asc()).all()
-    obs_month_counts = dict(
-        db.query(MarketObservation.city_id, func.count(func.distinct(MarketObservation.period_date)))
+
+    obs_total_months: Dict[int, int] = {}
+    obs_verified_months: Dict[int, int] = {}
+    for cid, is_syn, cnt in (
+        db.query(
+            MarketObservation.city_id,
+            MarketObservation.is_synthetic,
+            func.count(func.distinct(MarketObservation.period_date)),
+        )
         .filter(
             MarketObservation.property_category == "apartment",
             MarketObservation.property_segment == "residential",
             MarketObservation.observation_type == "asking_price",
+            MarketObservation.validation_status == "validated",
         )
-        .group_by(MarketObservation.city_id)
+        .group_by(MarketObservation.city_id, MarketObservation.is_synthetic)
+        .all()
+    ):
+        obs_total_months[cid] = obs_total_months.get(cid, 0) + int(cnt)
+        if not is_syn:
+            obs_verified_months[cid] = obs_verified_months.get(cid, 0) + int(cnt)
+
+    verified_lst_counts = dict(
+        db.query(Locality.city_id, func.count(PropertyListing.id))
+        .join(PropertyListing, PropertyListing.locality_id == Locality.id)
+        .filter(
+            PropertyListing.validation_status == "validated",
+            PropertyListing.is_duplicate.is_(False),
+            PropertyListing.is_synthetic.is_(False),
+        )
+        .group_by(Locality.city_id)
         .all()
     )
+
     anom_city_counts = dict(db.query(Anomaly.city_id, func.count(Anomaly.id)).group_by(Anomaly.city_id).all())
-    has_val_prod = any(m["engine_type"] == "valuation" and m["status"] == "production" for m in summary_models)
+
+    prod_val_model = next(
+        (m for m in summary_models if m["engine_type"] == "valuation" and m["status"] == "production"),
+        None,
+    )
+    has_val_prod = prod_val_model is not None
+    prod_val_op = prod_val_model["operational_state"] if prod_val_model else "unavailable"
+
+    fc_models = [m for m in summary_models if m["engine_type"] == "forecasting"]
+    has_verified_fc_model = any(m["operational_state"] == "trained" for m in fc_models)
+    evaluated_fc_cities = {
+        h["geography_scope"].split("[")[0].strip()
+        for m in fc_models
+        for h in (m.get("evaluation_history") or [])
+        if h.get("validation_passed") and h.get("geography_scope")
+    }
+
+    anom_models = [m for m in summary_models if m["engine_type"] == "anomaly"]
+    has_verified_anom_model = any(m["operational_state"] == "trained" for m in anom_models)
+    has_demo_anom_model = any(m["operational_state"] == "demonstration-only" for m in anom_models)
 
     city_model_coverage: List[Dict[str, Any]] = []
     for c in cities:
         st = states_map.get(c.state_id)
-        months = int(obs_month_counts.get(c.id, 0))
+        months = int(obs_total_months.get(c.id, 0))
+        verified_months = int(obs_verified_months.get(c.id, 0))
+        verified_lst = int(verified_lst_counts.get(c.id, 0))
+
+        # Engine A: Valuation requires trained production artifact + city holdout coverage; only TRAINED when non-synthetic
         val_available = has_val_prod and c.id in prod_bundle_city_ids
-        val_state = (
-            ("demonstration-only" if "demonstration" in c.data_availability_status else "trained")
-            if val_available
-            else "unavailable"
-        )
+        if val_available:
+            if prod_val_op == "trained" and verified_lst > 0:
+                val_state = "trained"
+            elif prod_val_op == "demonstration-only":
+                val_state = "demonstration-only"
+            else:
+                val_state = "unvalidated"
+        else:
+            val_state = "unavailable"
+
+        # Engine B: Forecasting requires sufficient historical depth + validated series (never TRAINED on synthetic history)
         fc_horizons = [h for h, req in [(3, 12), (6, 12), (12, 18), (24, 24), (36, 36)] if months >= req]
-        fc_state = (
-            ("demonstration-only" if "demonstration" in c.data_availability_status else "trained")
-            if fc_horizons
-            else ("unavailable" if months > 0 else "untrained")
-        )
+        if fc_horizons:
+            if verified_months >= 12:
+                fc_state = "trained" if (has_verified_fc_model and c.name in evaluated_fc_cities) else "unvalidated"
+            else:
+                fc_state = "demonstration-only"
+        else:
+            fc_state = "unavailable" if months > 0 else "untrained"
+
+        # Engine C: Surveillance requires registered & evaluated Engine C model + verified data stream (never infer TRAINED from status string)
         anom_cnt = int(anom_city_counts.get(c.id, 0))
-        surv_state = (
-            ("demonstration-only" if "demonstration" in c.data_availability_status else "trained")
-            if months >= 6 or anom_cnt > 0
-            else "unavailable"
-        )
+        if verified_months >= 6 and has_verified_anom_model:
+            surv_state = "trained"
+        elif has_demo_anom_model and months >= 6 and (c.is_pilot or anom_cnt > 0):
+            surv_state = "demonstration-only"
+        elif months > 0 or anom_cnt > 0:
+            surv_state = "unvalidated"
+        else:
+            surv_state = "unavailable"
         city_model_coverage.append(
             {
                 "city_id": c.id,
