@@ -1,0 +1,4 @@
+month,geography,value,unit,publication_date,is_fixture,source_reference
+2024-10-01,India Urban,182.4,index_2012_100,2024-11-12,true,FIXTURE_MOSPI_CPI_HOUSING_OCT24
+2024-11-01,Maharashtra Urban,183.1,index_2012_100,2024-12-12,true,FIXTURE_MOSPI_CPI_HOUSING_NOV24
+2024-11-01,India Urban,-5.0,index_2012_100,2024-12-12,true,FIXTURE_MOSPI_CPI_INVALID

@@ -1,13 +1,31 @@
 import hashlib
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import feedparser
 
 from backend.app.core.config import get_settings
+from backend.app.core.logging import redact_secrets
 from backend.app.core.security import sanitize_untrusted_document
 from data_engine.connectors.base import BaseConnector, ConnectorResult
+from data_engine.connectors.bulk_parsers import (
+    file_sha256,
+    parse_mospi_cpi_rows,
+    parse_nhb_residex_rows,
+    parse_rbi_hpi_rows,
+    read_tabular_file,
+)
+
+
+def _discover_workbooks(folder: Path) -> List[Path]:
+    if not folder.exists():
+        return []
+    return sorted(
+        p for p in folder.iterdir()
+        if p.is_file() and p.suffix.lower() in {".csv", ".xlsx"} and not p.name.startswith("~$")
+    )
 
 
 class RBIDbieConnector(BaseConnector):
@@ -16,25 +34,60 @@ class RBIDbieConnector(BaseConnector):
     category = "official_macro_index"
     base_url = "https://data.rbi.org.in/DBIE/"
     auth_required = False
+    default_dir = Path("data/raw/rbi")
     license_notes = (
-        "Reserve Bank of India public statistical portal (HPI All-India & 10-city quarterly index, "
-        "Repo Rate, Housing Credit). Programmatic API requires structured SDMX/DBIE export files; "
-        "automated scraping of dynamic JS portal is avoided."
+        "Reserve Bank of India public statistical portal (HPI All-India & 18-city quarterly index, "
+        "Repo Rate, Housing Credit). Attribution to RBI required; ingests CSV/XLSX bulk exports."
     )
 
-    def check_health(self) -> ConnectorResult:
+    def check_health(self, data_dir: Optional[Path] = None) -> ConnectorResult:
+        folder = data_dir or self.default_dir
+        files = _discover_workbooks(folder)
+        if not files:
+            return ConnectorResult(
+                source_slug=self.slug,
+                connection_status="adapter_only",
+                error_message=(
+                    f"RBI DBIE serves interactive JS/SDMX exports without an unauthenticated JSON REST API; "
+                    f"no CSV/XLSX files found in {folder.as_posix()}/."
+                ),
+                metadata={"integration_mode": "bulk_file_adapter", "url": self.base_url, "watch_dir": str(folder)},
+            )
         return ConnectorResult(
             source_slug=self.slug,
-            connection_status="adapter_only",
-            error_message=(
-                "RBI DBIE serves interactive JS/SDMX exports without an open unauthenticated REST JSON endpoint. "
-                "Adapter expects official CSV/XLSX bulk downloads placed in data/raw/rbi/."
-            ),
-            metadata={"integration_mode": "manual_or_scheduled_bulk_export", "url": self.base_url},
+            connection_status="configured_ready",
+            metadata={"integration_mode": "bulk_file_adapter", "file_count": len(files), "files": [f.name for f in files]},
         )
 
-    def fetch(self) -> ConnectorResult:
-        return self.check_health()
+    def fetch(self, data_dir: Optional[Path] = None, is_fixture: bool = False) -> ConnectorResult:
+        folder = data_dir or self.default_dir
+        files = _discover_workbooks(folder)
+        if not files:
+            return self.check_health(data_dir=folder)
+
+        records: List[Dict[str, Any]] = []
+        file_hashes: List[str] = []
+        try:
+            for fp in files:
+                sha = file_sha256(fp)
+                file_hashes.append(sha)
+                src_ref = f"rbi:{fp.name} [sha256:{sha[:12]}]"
+                raw = read_tabular_file(fp)
+                fix_flag = is_fixture or ("fixture" in fp.name.lower())
+                records.extend(parse_rbi_hpi_rows(raw, source_ref=src_ref, is_fixture=fix_flag))
+            return ConnectorResult(
+                source_slug=self.slug,
+                connection_status="connected",
+                records=records,
+                metadata={"files_parsed": [f.name for f in files], "sha256": file_hashes, "row_count": len(records)},
+            )
+        except Exception as exc:
+            return ConnectorResult(
+                source_slug=self.slug,
+                connection_status="error",
+                records=[],
+                error_message=redact_secrets(f"RBI bulk parse failed: {exc}"),
+            )
 
 
 class NHBResidexConnector(BaseConnector):
@@ -43,24 +96,60 @@ class NHBResidexConnector(BaseConnector):
     category = "official_housing_index"
     base_url = "https://residex.nhbonline.org.in/"
     auth_required = False
+    default_dir = Path("data/raw/nhb")
     license_notes = (
         "National Housing Bank official quarterly HPI@Assessment and HPI@Market Prices across 50 Indian cities "
-        "(including Delhi, Noida, Greater Noida, Ghaziabad, Gurugram). Requires official quarterly workbook ingestion."
+        "(including Visakhapatnam and NCR). Attribution to NHB required; ingests verified quarterly workbooks."
     )
 
-    def check_health(self) -> ConnectorResult:
+    def check_health(self, data_dir: Optional[Path] = None) -> ConnectorResult:
+        folder = data_dir or self.default_dir
+        files = _discover_workbooks(folder)
+        if not files:
+            return ConnectorResult(
+                source_slug=self.slug,
+                connection_status="adapter_only",
+                error_message=(
+                    f"NHB RESIDEX publishes quarterly bulletins without a public JSON REST API; "
+                    f"no CSV/XLSX files found in {folder.as_posix()}/."
+                ),
+                metadata={"integration_mode": "official_bulletin_adapter", "url": self.base_url, "watch_dir": str(folder)},
+            )
         return ConnectorResult(
             source_slug=self.slug,
-            connection_status="adapter_only",
-            error_message=(
-                "NHB RESIDEX publishes quarterly tabular bulletins without a public JSON REST API. "
-                "Use the NHB CSV/XLSX ingestion adapter with verified quarterly releases."
-            ),
-            metadata={"integration_mode": "official_bulletin_adapter", "url": self.base_url},
+            connection_status="configured_ready",
+            metadata={"integration_mode": "official_bulletin_adapter", "file_count": len(files), "files": [f.name for f in files]},
         )
 
-    def fetch(self) -> ConnectorResult:
-        return self.check_health()
+    def fetch(self, data_dir: Optional[Path] = None, is_fixture: bool = False) -> ConnectorResult:
+        folder = data_dir or self.default_dir
+        files = _discover_workbooks(folder)
+        if not files:
+            return self.check_health(data_dir=folder)
+
+        records: List[Dict[str, Any]] = []
+        file_hashes: List[str] = []
+        try:
+            for fp in files:
+                sha = file_sha256(fp)
+                file_hashes.append(sha)
+                src_ref = f"nhb:{fp.name} [sha256:{sha[:12]}]"
+                raw = read_tabular_file(fp)
+                fix_flag = is_fixture or ("fixture" in fp.name.lower())
+                records.extend(parse_nhb_residex_rows(raw, source_ref=src_ref, is_fixture=fix_flag))
+            return ConnectorResult(
+                source_slug=self.slug,
+                connection_status="connected",
+                records=records,
+                metadata={"files_parsed": [f.name for f in files], "sha256": file_hashes, "row_count": len(records)},
+            )
+        except Exception as exc:
+            return ConnectorResult(
+                source_slug=self.slug,
+                connection_status="error",
+                records=[],
+                error_message=redact_secrets(f"NHB RESIDEX parse failed: {exc}"),
+            )
 
 
 class UPReraConnector(BaseConnector):
@@ -119,29 +208,46 @@ class DataGovInConnector(BaseConnector):
         settings = get_settings()
         if not settings.DATA_GOV_IN_API_KEY:
             return self.check_health()
-        if not resource_id:
+        clean_rid = sanitize_untrusted_document((resource_id or "").strip(), max_len=64)
+        if not clean_rid or not clean_rid.replace("-", "").isalnum():
             return ConnectorResult(
                 source_slug=self.slug,
                 connection_status="configured_ready",
-                error_message="No OGD resource_id supplied for query.",
+                error_message="Valid OGD resource_id is required before querying data.gov.in.",
             )
         try:
             resp = self.http_get_with_retry(
-                f"{self.base_url}{resource_id}",
-                params={"api-key": settings.DATA_GOV_IN_API_KEY, "format": "json", "limit": limit},
+                f"{self.base_url}{clean_rid}",
+                params={"api-key": settings.DATA_GOV_IN_API_KEY, "format": "json", "limit": min(max(1, limit), 500)},
             )
             payload = resp.json()
+            if not isinstance(payload, dict) or not isinstance(payload.get("records"), list):
+                return ConnectorResult(
+                    source_slug=self.slug,
+                    connection_status="error",
+                    error_message="Unexpected schema from data.gov.in OGD API (missing records array).",
+                )
+            records = [r for r in payload["records"] if isinstance(r, dict)]
+            pub_date = payload.get("updated_date") or payload.get("created_date")
+            title = sanitize_untrusted_document(str(payload.get("title") or clean_rid), max_len=160)
             return ConnectorResult(
                 source_slug=self.slug,
                 connection_status="connected",
-                records=payload.get("records", []),
-                metadata={"total": payload.get("total", 0), "resource_id": resource_id},
+                records=records,
+                metadata={
+                    "total": payload.get("total", len(records)),
+                    "resource_id": clean_rid,
+                    "title": title,
+                    "publication_date": pub_date,
+                    "license_classification": "open_gov_ndsap",
+                },
             )
         except Exception as exc:
+            safe_err = redact_secrets(str(exc)).replace(settings.DATA_GOV_IN_API_KEY, "[REDACTED]")
             return ConnectorResult(
                 source_slug=self.slug,
                 connection_status="error",
-                error_message=str(exc),
+                error_message=safe_err,
             )
 
 
@@ -151,24 +257,59 @@ class MOSPIConnector(BaseConnector):
     category = "official_macro_index"
     base_url = "https://www.mospi.gov.in/"
     auth_required = False
+    default_dir = Path("data/raw/mospi")
     license_notes = (
-        "MOSPI CPI Housing, Urban Inflation, and GDP Construction GVA releases. "
-        "Ingest via official press release / eSankhyiki dataset exports."
+        "MOSPI CPI Housing, Urban Inflation, and GDP Construction GVA releases under Government Open Data terms. "
+        "Stored strictly as economic/housing macro indicators (never as property prices or rents)."
     )
 
-    def check_health(self) -> ConnectorResult:
+    def check_health(self, data_dir: Optional[Path] = None) -> ConnectorResult:
+        folder = data_dir or self.default_dir
+        files = _discover_workbooks(folder)
+        if not files:
+            return ConnectorResult(
+                source_slug=self.slug,
+                connection_status="adapter_only",
+                error_message=(
+                    f"MOSPI eSankhyiki requires dataset export files; no CSV/XLSX files found in {folder.as_posix()}/."
+                ),
+                metadata={"integration_mode": "official_csv_adapter", "url": self.base_url, "watch_dir": str(folder)},
+            )
         return ConnectorResult(
             source_slug=self.slug,
-            connection_status="adapter_only",
-            error_message=(
-                "MOSPI eSankhyiki datasets require dataset-specific export integration; "
-                "no unauthenticated unified housing REST feed verified."
-            ),
-            metadata={"integration_mode": "official_csv_adapter", "url": self.base_url},
+            connection_status="configured_ready",
+            metadata={"integration_mode": "official_csv_adapter", "file_count": len(files), "files": [f.name for f in files]},
         )
 
-    def fetch(self) -> ConnectorResult:
-        return self.check_health()
+    def fetch(self, data_dir: Optional[Path] = None, is_fixture: bool = False) -> ConnectorResult:
+        folder = data_dir or self.default_dir
+        files = _discover_workbooks(folder)
+        if not files:
+            return self.check_health(data_dir=folder)
+
+        records: List[Dict[str, Any]] = []
+        file_hashes: List[str] = []
+        try:
+            for fp in files:
+                sha = file_sha256(fp)
+                file_hashes.append(sha)
+                src_ref = f"mospi:{fp.name} [sha256:{sha[:12]}]"
+                raw = read_tabular_file(fp)
+                fix_flag = is_fixture or ("fixture" in fp.name.lower())
+                records.extend(parse_mospi_cpi_rows(raw, source_ref=src_ref, is_fixture=fix_flag))
+            return ConnectorResult(
+                source_slug=self.slug,
+                connection_status="connected",
+                records=records,
+                metadata={"files_parsed": [f.name for f in files], "sha256": file_hashes, "row_count": len(records)},
+            )
+        except Exception as exc:
+            return ConnectorResult(
+                source_slug=self.slug,
+                connection_status="error",
+                records=[],
+                error_message=redact_secrets(f"MOSPI parse failed: {exc}"),
+            )
 
 
 class LicensedListingsConnector(BaseConnector):

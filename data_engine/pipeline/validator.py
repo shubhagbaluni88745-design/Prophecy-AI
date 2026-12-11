@@ -241,3 +241,114 @@ def validate_market_observation_record(
         is_stale=is_stale,
         issues=issues,
     )
+
+
+
+def validate_index_observation(
+    record: Dict[str, Any],
+    known_city_ids: Optional[Set[int]] = None,
+) -> ValidationOutcome:
+    """Validates official RBI/NHB aggregate housing or commercial index observations."""
+    issues: List[ValidationIssue] = []
+    score = 1.0
+
+    for req in ("index_series", "period_date", "index_value", "index_category"):
+        if record.get(req) is None or str(record.get(req)).strip() == "":
+            issues.append(ValidationIssue("missing_required_index_field", "high", f"Missing '{req}'."))
+            score -= 0.4
+
+    cat = str(record.get("index_category") or "")
+    if cat not in {"official_residential_index", "official_commercial_index"}:
+        issues.append(ValidationIssue("invalid_index_category", "high", f"Unsupported index_category '{cat}'."))
+        score -= 0.4
+
+    if not record.get("is_national", False):
+        cid = record.get("city_id")
+        if cid is None or (known_city_ids is not None and cid not in known_city_ids):
+            issues.append(ValidationIssue("invalid_city_mapping", "high", f"Unmapped or invalid city_id={cid} for city index."))
+            score -= 0.5
+
+    val = record.get("index_value")
+    if val is not None:
+        fval = float(val)
+        unit = str(record.get("measurement_unit") or "index_points").lower()
+        is_price_psf = ("inr" in unit) or ("sqft" in unit)
+        max_bound = 300_000.0 if is_price_psf else 5_000.0
+        min_bound = 100.0 if is_price_psf else 0.0
+        if fval <= min_bound or fval > max_bound:
+            issues.append(
+                ValidationIssue(
+                    "index_value_out_of_bounds",
+                    "high",
+                    f"Index value {fval} ({unit}) outside plausible bounds ({min_bound}, {max_bound}].",
+                )
+            )
+            score -= 0.5
+
+    has_high = any(i.severity == "high" for i in issues)
+    clamped = max(0.0, round(score, 3))
+    is_valid = not has_high and clamped >= 0.6
+    return ValidationOutcome(is_valid=is_valid, status="validated" if is_valid else "quarantined", quality_score=clamped, issues=issues)
+
+
+def validate_cpi_indicator(record: Dict[str, Any]) -> ValidationOutcome:
+    """Validates MoSPI CPI Housing economic indicator rows (never mixed with unit property prices)."""
+    issues: List[ValidationIssue] = []
+    score = 1.0
+
+    for req in ("indicator_code", "geography", "period_date", "value", "unit"):
+        if record.get(req) is None or str(record.get(req)).strip() == "":
+            issues.append(ValidationIssue("missing_required_indicator_field", "high", f"Missing '{req}'."))
+            score -= 0.4
+
+    val = record.get("value")
+    if val is not None:
+        fval = float(val)
+        if fval <= 0 or fval > 2000:
+            issues.append(ValidationIssue("cpi_value_out_of_bounds", "high", f"CPI housing value {fval} outside (0, 2000]."))
+            score -= 0.5
+
+    has_high = any(i.severity == "high" for i in issues)
+    clamped = max(0.0, round(score, 3))
+    is_valid = not has_high and clamped >= 0.6
+    return ValidationOutcome(is_valid=is_valid, status="validated" if is_valid else "quarantined", quality_score=clamped, issues=issues)
+
+
+def validate_rental_observation(
+    record: Dict[str, Any],
+    known_city_ids: Optional[Set[int]] = None,
+) -> ValidationOutcome:
+    """Validates separate rental asking / registered lease observations cleanly."""
+    issues: List[ValidationIssue] = []
+    score = 1.0
+
+    for req in ("city_id", "observation_type", "period_date"):
+        if record.get(req) is None:
+            issues.append(ValidationIssue("missing_required_rental_field", "high", f"Missing '{req}'."))
+            score -= 0.4
+
+    if record.get("observation_type") not in {"rental_asking", "rental_registered"}:
+        issues.append(ValidationIssue("invalid_rental_type", "high", f"Unsupported rental observation_type={record.get('observation_type')!r}."))
+        score -= 0.4
+
+    cid = record.get("city_id")
+    if known_city_ids is not None and cid not in known_city_ids:
+        issues.append(ValidationIssue("invalid_city_mapping", "high", f"Unmapped city_id={cid} for rental observation."))
+        score -= 0.5
+
+    monthly = record.get("monthly_rent_inr")
+    rent_psf = record.get("rent_per_sqft_inr")
+    if monthly is None and rent_psf is None:
+        issues.append(ValidationIssue("missing_rent_value", "high", "Either monthly_rent_inr or rent_per_sqft_inr is required."))
+        score -= 0.5
+    if monthly is not None and (float(monthly) <= 500 or float(monthly) > 25_000_000):
+        issues.append(ValidationIssue("rent_out_of_bounds", "high", f"Monthly rent {monthly} INR outside plausible bounds."))
+        score -= 0.5
+    if rent_psf is not None and (float(rent_psf) < 5.0 or float(rent_psf) > 2500.0):
+        issues.append(ValidationIssue("rent_psf_out_of_bounds", "high", f"Rent/sqft {rent_psf} INR outside [5, 2500]."))
+        score -= 0.5
+
+    has_high = any(i.severity == "high" for i in issues)
+    clamped = max(0.0, round(score, 3))
+    is_valid = not has_high and clamped >= 0.6
+    return ValidationOutcome(is_valid=is_valid, status="validated" if is_valid else "quarantined", quality_score=clamped, issues=issues)

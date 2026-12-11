@@ -1,0 +1,6 @@
+quarter,city,methodology,property_category,index_value,base_period,measurement_unit,yoy_change_pct,publication_date,is_fixture,source_reference
+Q1 2024-25,Visakhapatnam,HPI@Assessment,carpet_60_to_110_sqm,124.6,FY 2017-18 = 100,index_points,5.4,2024-09-20,true,FIXTURE_NHB_RESIDEX_VIZAG_ASSESS
+Q2 2024-25,Visakhapatnam,HPI@Market Prices,under_construction,6420.0,FY 2017-18 = 100,INR_per_sqft,6.1,2024-12-20,true,FIXTURE_NHB_RESIDEX_VIZAG_MARKET
+Q2 2024-25,Pune,HPI@Assessment,carpet_up_to_60_sqm,131.2,FY 2017-18 = 100,index_points,4.9,2024-12-20,true,FIXTURE_NHB_RESIDEX_PUNE
+Q2 2024-25,Unknown Township,HPI@Assessment,residential,110.0,FY 2017-18 = 100,index_points,1.0,2024-12-20,true,FIXTURE_NHB_UNMAPPED
+Q2 2024-25,Pune,HPI@Assessment,residential,9999999.0,FY 2017-18 = 100,index_points,0.0,2024-12-20,true,FIXTURE_NHB_OOB

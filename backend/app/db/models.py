@@ -1,5 +1,5 @@
 from datetime import date, datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from sqlalchemy import (
     JSON,
@@ -232,6 +232,11 @@ class PropertyListing(Base):
     is_stale: Mapped[bool] = mapped_column(Boolean, default=False)
     is_synthetic: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     data_origin: Mapped[str] = mapped_column(String(48), default="synthetic_demo")
+    currency: Mapped[str] = mapped_column(String(8), default="INR", server_default="INR")
+    measurement_unit: Mapped[str] = mapped_column(String(16), default="sqft", server_default="sqft")
+    source_reference: Mapped[str] = mapped_column(String(240), default="", server_default="")
+    license_classification: Mapped[str] = mapped_column(String(48), default="synthetic_demo", server_default="synthetic_demo")
+    verification_status: Mapped[str] = mapped_column(String(32), default="synthetic_baseline", server_default="synthetic_baseline")
     raw_payload_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSON, nullable=True)
 
     __table_args__ = (Index("ix_listing_loc_type_time", "locality_id", "property_type", "event_timestamp"),)
@@ -252,11 +257,17 @@ class Transaction(Base):
     carpet_area_sqft: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     price_per_sqft_inr: Mapped[float] = mapped_column(Float, nullable=False)
     registration_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    publication_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     collection_timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     validation_status: Mapped[str] = mapped_column(String(32), default="validated")
     quality_score: Mapped[float] = mapped_column(Float, default=1.0)
     is_synthetic: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     data_origin: Mapped[str] = mapped_column(String(48), default="synthetic_demo")
+    currency: Mapped[str] = mapped_column(String(8), default="INR", server_default="INR")
+    measurement_unit: Mapped[str] = mapped_column(String(16), default="sqft", server_default="sqft")
+    source_reference: Mapped[str] = mapped_column(String(240), default="", server_default="")
+    license_classification: Mapped[str] = mapped_column(String(48), default="synthetic_demo", server_default="synthetic_demo")
+    verification_status: Mapped[str] = mapped_column(String(32), default="synthetic_baseline", server_default="synthetic_baseline")
     raw_payload_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSON, nullable=True)
 
 
@@ -271,6 +282,7 @@ class MarketObservation(Base):
     property_category: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     observation_type: Mapped[str] = mapped_column(String(48), nullable=False, index=True)  # asking_price | registered_transaction
     period_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    publication_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     median_price_sqft_inr: Mapped[float] = mapped_column(Float, nullable=False)
     p25_price_sqft_inr: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     p75_price_sqft_inr: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
@@ -282,10 +294,62 @@ class MarketObservation(Base):
     validation_status: Mapped[str] = mapped_column(String(32), default="validated")
     is_synthetic: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     data_origin: Mapped[str] = mapped_column(String(48), default="synthetic_demo")
+    currency: Mapped[str] = mapped_column(String(8), default="INR", server_default="INR")
+    measurement_unit: Mapped[str] = mapped_column(String(16), default="sqft", server_default="sqft")
+    source_reference: Mapped[str] = mapped_column(String(240), default="", server_default="")
+    license_classification: Mapped[str] = mapped_column(String(48), default="synthetic_demo", server_default="synthetic_demo")
+    verification_status: Mapped[str] = mapped_column(String(32), default="synthetic_baseline", server_default="synthetic_baseline")
 
     __table_args__ = (
         Index("ix_obs_loc_cat_type_period", "locality_id", "property_category", "observation_type", "period_date"),
     )
+
+
+class RentalObservation(Base):
+    __tablename__ = "rental_observations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    locality_id: Mapped[Optional[int]] = mapped_column(ForeignKey("localities.id", ondelete="SET NULL"), nullable=True, index=True)
+    city_id: Mapped[int] = mapped_column(ForeignKey("cities.id", ondelete="CASCADE"), nullable=False, index=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("data_sources.id", ondelete="CASCADE"), nullable=False, index=True)
+    property_segment: Mapped[str] = mapped_column(String(32), default="residential", server_default="residential", index=True)
+    property_category: Mapped[str] = mapped_column(String(64), default="apartment", server_default="apartment", index=True)
+    observation_type: Mapped[str] = mapped_column(String(48), nullable=False, index=True)  # rental_asking | rental_registered
+    period_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    publication_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    monthly_rent_inr: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    rent_per_sqft_inr: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    currency: Mapped[str] = mapped_column(String(8), default="INR", server_default="INR")
+    measurement_unit: Mapped[str] = mapped_column(String(16), default="sqft", server_default="sqft")
+    sample_count: Mapped[int] = mapped_column(Integer, default=0)
+    collection_timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    validation_status: Mapped[str] = mapped_column(String(32), default="validated")
+    verification_status: Mapped[str] = mapped_column(String(32), default="verified_official", server_default="verified_official")
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    data_origin: Mapped[str] = mapped_column(String(48), default="licensed_partner_feed")
+    source_reference: Mapped[str] = mapped_column(String(240), default="", server_default="")
+    license_classification: Mapped[str] = mapped_column(String(48), default="commercial_licensed", server_default="commercial_licensed")
+    raw_payload_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSON, nullable=True)
+
+    __table_args__ = (
+        Index("ix_rental_city_loc_type_period", "city_id", "locality_id", "observation_type", "period_date"),
+    )
+
+
+class QuarantinedRecord(Base):
+    __tablename__ = "quarantined_records"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    ingestion_run_id: Mapped[Optional[int]] = mapped_column(ForeignKey("ingestion_runs.id", ondelete="SET NULL"), nullable=True, index=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("data_sources.id", ondelete="CASCADE"), nullable=False, index=True)
+    entity_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    source_record_id: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    city_id: Mapped[Optional[int]] = mapped_column(ForeignKey("cities.id", ondelete="SET NULL"), nullable=True, index=True)
+    locality_id: Mapped[Optional[int]] = mapped_column(ForeignKey("localities.id", ondelete="SET NULL"), nullable=True, index=True)
+    rejection_reason: Mapped[str] = mapped_column(String(180), nullable=False)
+    validation_issues_json: Mapped[List[Dict[str, Any]]] = mapped_column(JSON, default=list)
+    raw_payload_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSON, nullable=True)
+    quarantined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
 
 class MarketIndex(Base):
@@ -296,14 +360,22 @@ class MarketIndex(Base):
     city_id: Mapped[Optional[int]] = mapped_column(ForeignKey("cities.id", ondelete="SET NULL"), nullable=True, index=True)
     index_name: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
     index_series: Mapped[str] = mapped_column(String(120), nullable=False)
+    index_category: Mapped[str] = mapped_column(String(48), default="official_residential_index", server_default="official_residential_index", index=True)
+    property_category: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     period_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    publication_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     index_value: Mapped[float] = mapped_column(Float, nullable=False)
     base_period: Mapped[str] = mapped_column(String(48), default="FY 2017-18 = 100")
+    measurement_unit: Mapped[str] = mapped_column(String(32), default="index_points", server_default="index_points")
+    currency: Mapped[Optional[str]] = mapped_column(String(8), nullable=True)
     yoy_change_pct: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     collection_timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     validation_status: Mapped[str] = mapped_column(String(32), default="validated")
+    verification_status: Mapped[str] = mapped_column(String(32), default="verified_official", server_default="verified_official")
     is_synthetic: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     data_origin: Mapped[str] = mapped_column(String(48), default="synthetic_demo")
+    source_reference: Mapped[str] = mapped_column(String(240), default="", server_default="")
+    license_classification: Mapped[str] = mapped_column(String(48), default="public_authority_attribution", server_default="public_authority_attribution")
     raw_payload_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSON, nullable=True)
 
 
@@ -340,11 +412,16 @@ class EconomicIndicator(Base):
     indicator_code: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     geography: Mapped[str] = mapped_column(String(64), default="India")
     period_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    publication_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     value: Mapped[float] = mapped_column(Float, nullable=False)
     unit: Mapped[str] = mapped_column(String(32), nullable=False)
     collection_timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    validation_status: Mapped[str] = mapped_column(String(32), default="validated", server_default="validated")
+    verification_status: Mapped[str] = mapped_column(String(32), default="verified_official", server_default="verified_official")
     is_synthetic: Mapped[bool] = mapped_column(Boolean, default=False)
     data_origin: Mapped[str] = mapped_column(String(48), default="synthetic_demo")
+    source_reference: Mapped[str] = mapped_column(String(240), default="", server_default="")
+    license_classification: Mapped[str] = mapped_column(String(48), default="public_authority_attribution", server_default="public_authority_attribution")
 
 
 class NewsArticle(Base):

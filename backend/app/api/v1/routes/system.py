@@ -14,6 +14,7 @@ from backend.app.db.models import (
     IngestionRun,
     MarketObservation,
     PropertyListing,
+    QuarantinedRecord,
     Transaction,
     User,
 )
@@ -213,6 +214,32 @@ def get_audit_logs(
             }
             for a in rows
         ]
+    }
+
+
+@router.get("/quarantine")
+def get_quarantined_records(
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles("analyst", "admin")),
+):
+    rows = db.query(QuarantinedRecord).order_by(desc(QuarantinedRecord.quarantined_at)).limit(100).all()
+    return {
+        "total": len(rows),
+        "items": [
+            {
+                "id": q.id,
+                "ingestion_run_id": q.ingestion_run_id,
+                "source_id": q.source_id,
+                "entity_type": q.entity_type,
+                "source_record_id": q.source_record_id,
+                "city_id": q.city_id,
+                "locality_id": q.locality_id,
+                "rejection_reason": q.rejection_reason,
+                "validation_issues": q.validation_issues_json,
+                "quarantined_at": q.quarantined_at.isoformat(),
+            }
+            for q in rows
+        ],
     }
 
 

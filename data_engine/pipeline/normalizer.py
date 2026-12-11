@@ -1,9 +1,41 @@
 import hashlib
 import json
+import re
+from datetime import date, datetime
 from typing import Any, Dict, Optional
 
 SQM_TO_SQFT = 10.7639
 SQYD_TO_SQFT = 9.0
+ACRE_TO_SQFT = 43560.0
+
+CITY_SYNONYM_MAP = {
+    "all-india": None,
+    "all india": None,
+    "india": None,
+    "gurgaon": "Gurugram",
+    "bangalore": "Bengaluru",
+    "bombay": "Mumbai",
+    "greater mumbai": "Mumbai",
+    "calcutta": "Kolkata",
+    "madras": "Chennai",
+    "vizag": "Visakhapatnam",
+    "visakhapatnam (vizag)": "Visakhapatnam",
+    "trivandrum": "Thiruvananthapuram",
+    "cochin": "Kochi",
+    "aurangabad": "Chhatrapati Sambhajinagar",
+    "allahabad": "Prayagraj",
+    "port blair": "Sri Vijaya Puram",
+    "kalyan-dombivali": "Kalyan-Dombivli",
+    "poona": "Pune",
+    "baroda": "Vadodara",
+    "new delhi": "Delhi",
+    "delhi nct": "Delhi",
+    "chandigarh (tricity)": "Chandigarh",
+    "hyderabad (incl. rangareddy)": "Hyderabad",
+}
+
+FY_QUARTER_MONTH = {"1": (0, 6), "2": (0, 9), "3": (0, 12), "4": (1, 3)}
+CAL_QUARTER_MONTH = {"1": 3, "2": 6, "3": 9, "4": 12}
 
 PROPERTY_TYPE_MAP = {
     "apt": "apartment",
@@ -32,7 +64,94 @@ def convert_area_to_sqft(area: Optional[float], unit: str = "sqft") -> Optional[
         return round(float(area) * SQM_TO_SQFT, 2)
     if u in {"sqyd", "sq.yd", "sq_yd", "gaj"}:
         return round(float(area) * SQYD_TO_SQFT, 2)
+    if u in {"acre", "acres"}:
+        return round(float(area) * ACRE_TO_SQFT, 2)
     return round(float(area), 2)
+
+
+def normalize_indian_currency_to_inr(value: Any, unit: str = "INR") -> Optional[float]:
+    if value is None or str(value).strip() == "":
+        return None
+    raw = str(value).strip().lower()
+    raw = raw.replace("₹", "").replace("rs.", "").replace("rs", "").replace(",", "").strip()
+    multiplier = 1.0
+    m = re.match(r"^(-?\d+(?:\.\d+)?)\s*([a-z]+)?$", raw)
+    if not m:
+        return None
+    num = float(m.group(1))
+    suffix = (m.group(2) or unit or "INR").strip().lower()
+    if suffix in {"cr", "crore", "crores"}:
+        multiplier = 10_000_000.0
+    elif suffix in {"lac", "lacs", "lakh", "lakhs", "l"}:
+        multiplier = 100_000.0
+    elif suffix in {"k", "thousand", "thousands"}:
+        multiplier = 1_000.0
+    inr = num * multiplier
+    if inr <= 0:
+        return None
+    return round(inr, 2)
+
+
+def normalize_period_date(raw_value: Any) -> Optional[date]:
+    if raw_value is None:
+        return None
+    if isinstance(raw_value, datetime):
+        return raw_value.date()
+    if isinstance(raw_value, date):
+        return raw_value
+    s = str(raw_value).strip()
+    if not s:
+        return None
+
+    # Fiscal quarter patterns: Q2:2025-26, Q4 2025-26, Q1:FY26, Q2 FY2026-27
+    m_fy = re.match(r"^Q([1-4])\s*[:\- ]?\s*(?:FY\s*)?(\d{4})\s*-\s*\d{2,4}$", s, re.IGNORECASE)
+    if m_fy:
+        q, start_yr = m_fy.group(1), int(m_fy.group(2))
+        yr_offset, mo = FY_QUARTER_MONTH[q]
+        return date(start_yr + yr_offset, mo, 1)
+
+    m_fy_short = re.match(r"^Q([1-4])\s*[:\- ]?\s*FY\s*(\d{2,4})$", s, re.IGNORECASE)
+    if m_fy_short:
+        q = m_fy_short.group(1)
+        fy_end = int(m_fy_short.group(2))
+        if fy_end < 100:
+            fy_end += 2000
+        start_yr = fy_end - 1
+        yr_offset, mo = FY_QUARTER_MONTH[q]
+        return date(start_yr + yr_offset, mo, 1)
+
+    m_cal = re.match(r"^(\d{4})\s*[-\s]?Q([1-4])$", s, re.IGNORECASE)
+    if m_cal:
+        return date(int(m_cal.group(1)), CAL_QUARTER_MONTH[m_cal.group(2)], 1)
+
+    for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%Y/%m/%d", "%Y-%m", "%b-%Y", "%B-%Y"):
+        try:
+            dt = datetime.strptime(s, fmt)
+            return date(dt.year, dt.month, dt.day if "%d" in fmt else 1)
+        except ValueError:
+            continue
+    return None
+
+
+def resolve_city_mapping(raw_city: Optional[str], city_name_to_id: Dict[str, int]) -> Dict[str, Any]:
+    """
+    Maps raw source city strings against stable database city IDs cleanly.
+    Returns {is_national: bool, city_id: Optional[int], canonical_name: Optional[str], matched: bool}.
+    """
+    cleaned = (raw_city or "").strip()
+    if not cleaned:
+        return {"is_national": False, "city_id": None, "canonical_name": None, "matched": False}
+    lower = re.sub(r"\s+", " ", cleaned.lower())
+    if lower in CITY_SYNONYM_MAP:
+        mapped = CITY_SYNONYM_MAP[lower]
+        if mapped is None:
+            return {"is_national": True, "city_id": None, "canonical_name": "All-India", "matched": True}
+        cid = city_name_to_id.get(mapped)
+        return {"is_national": False, "city_id": cid, "canonical_name": mapped, "matched": cid is not None}
+    for cname, cid in city_name_to_id.items():
+        if cname.lower() == lower:
+            return {"is_national": False, "city_id": cid, "canonical_name": cname, "matched": True}
+    return {"is_national": False, "city_id": None, "canonical_name": None, "matched": False}
 
 
 def normalize_property_type(raw_type: str) -> str:

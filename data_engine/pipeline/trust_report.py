@@ -9,6 +9,7 @@ from backend.app.db.models import (
     City,
     DataQualityResult,
     DataSource,
+    EconomicIndicator,
     InfrastructureProject,
     Locality,
     MarketIndex,
@@ -17,6 +18,8 @@ from backend.app.db.models import (
     NewsArticle,
     Prediction,
     PropertyListing,
+    QuarantinedRecord,
+    RentalObservation,
     State,
     Transaction,
 )
@@ -66,6 +69,21 @@ def compute_data_trust_and_provenance_report(db: Session) -> Dict[str, Any]:
 
     total_indices = db.query(func.count(MarketIndex.id)).scalar() or 0
     synth_indices = db.query(func.count(MarketIndex.id)).filter(MarketIndex.is_synthetic.is_(True)).scalar() or 0
+    total_rentals = db.query(func.count(RentalObservation.id)).scalar() or 0
+    synth_rentals = db.query(func.count(RentalObservation.id)).filter(RentalObservation.is_synthetic.is_(True)).scalar() or 0
+    total_cpi = (
+        db.query(func.count(EconomicIndicator.id))
+        .filter(EconomicIndicator.indicator_code.like("MOSPI_CPI_%"))
+        .scalar()
+        or 0
+    )
+    synth_cpi = (
+        db.query(func.count(EconomicIndicator.id))
+        .filter(EconomicIndicator.indicator_code.like("MOSPI_CPI_%"), EconomicIndicator.is_synthetic.is_(True))
+        .scalar()
+        or 0
+    )
+    quarantined_table_cnt = db.query(func.count(QuarantinedRecord.id)).scalar() or 0
 
     val_preds = db.query(func.count(Prediction.id)).filter(Prediction.prediction_type == "valuation").scalar() or 0
     fc_preds = db.query(func.count(Prediction.id)).filter(Prediction.prediction_type == "forecast").scalar() or 0
@@ -480,8 +498,30 @@ def compute_data_trust_and_provenance_report(db: Session) -> Dict[str, Any]:
             "synthetic_count": synth_indices,
             "latest_observation_date": latest_idx_period.isoformat() if latest_idx_period else None,
             "latest_collection_timestamp": latest_idx_collect.isoformat() if latest_idx_collect else None,
-            "source_attribution": "RBI DBIE / NHB RESIDEX / MOSPI (Currently adapter_only; demo index series seeded)",
-            "usage_boundary": "Official connectors remain adapter_only until verified CSV/SDMX bulletins are ingested.",
+            "source_attribution": "RBI DBIE / NHB RESIDEX (Aggregate city/national index points; separate from unit prices)",
+            "usage_boundary": "Aggregate HPI series must never be treated as locality-level unit INR/sqft training rows.",
+        },
+        {
+            "measurement_type": "Rental Asking & Registered Leases",
+            "category": "rental_observations",
+            "record_count": total_rentals,
+            "verified_count": total_rentals - synth_rentals,
+            "synthetic_count": synth_rentals,
+            "latest_observation_date": None,
+            "latest_collection_timestamp": None,
+            "source_attribution": "Commercial / Licensed Rental Feeds (rental_observations table)",
+            "usage_boundary": "Strictly isolated from capital sale prices and MoSPI CPI Housing indices.",
+        },
+        {
+            "measurement_type": "MoSPI CPI Housing Economic Indicators",
+            "category": "cpi_housing_indicators",
+            "record_count": total_cpi,
+            "verified_count": total_cpi - synth_cpi,
+            "synthetic_count": synth_cpi,
+            "latest_observation_date": None,
+            "latest_collection_timestamp": None,
+            "source_attribution": "Ministry of Statistics & Programme Implementation (MOSPI CPI Housing)",
+            "usage_boundary": "Macro dwelling inflation index; never used as property valuation or rental yield targets.",
         },
         {
             "measurement_type": "Property Valuation Estimates",
@@ -532,7 +572,11 @@ def compute_data_trust_and_provenance_report(db: Session) -> Dict[str, Any]:
             "total_market_observations": total_obs,
             "asking_observations": asking_obs,
             "registered_observations": reg_obs,
-            "quarantined_records_logged": quarantined_cnt,
+            "quarantined_records_logged": max(quarantined_cnt, quarantined_table_cnt),
+            "quarantined_table_records": quarantined_table_cnt,
+            "verified_official_indices": total_indices - synth_indices,
+            "rental_observations_count": total_rentals,
+            "cpi_housing_indicators_count": total_cpi,
             "inconsistent_records_detected": inconsistency_total,
             "open_data_quality_anomalies": open_dq_anomalies,
             "verified_official_sources": verified_source_count,

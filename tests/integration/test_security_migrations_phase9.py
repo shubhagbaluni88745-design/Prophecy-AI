@@ -34,8 +34,17 @@ def test_phase9_alembic_upgrade_downgrade_on_fresh_database():
         rev = conn.execute("SELECT version_num FROM alembic_version").fetchone()[0]
         conn.close()
 
-        assert rev == "a1b2c3d4e5f6"
-        for expected in ("districts", "market_scenarios", "user_preferences", "watchlist_localities", "saved_searches", "generated_reports"):
+        assert rev == "b2c3d4e5f6a7"
+        for expected in (
+            "districts",
+            "rental_observations",
+            "quarantined_records",
+            "market_scenarios",
+            "user_preferences",
+            "watchlist_localities",
+            "saved_searches",
+            "generated_reports",
+        ):
             assert expected in tables
 
         # Downgrade Phase 7/8 migration and verify clean removal, then re-upgrade

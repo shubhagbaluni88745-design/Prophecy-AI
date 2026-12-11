@@ -1,0 +1,5 @@
+quarter,city,index_value,property_category,base_period,yoy_change_pct,publication_date,is_fixture,source_reference
+Q1 FY2024-25,Mumbai,112.4,residential,FY 2022-23 = 100,4.2,2024-09-15,true,FIXTURE_RBI_DBIE_HPI_Q1FY25
+Q1 FY2024-25,Bangalore,118.1,residential,FY 2022-23 = 100,6.8,2024-09-15,true,FIXTURE_RBI_DBIE_HPI_Q1FY25
+Q2 FY2024-25,Mumbai,114.9,commercial,FY 2022-23 = 100,5.1,2024-12-15,true,FIXTURE_RBI_DBIE_HPI_Q2FY25
+Q2 FY2024-25,ImaginaryCity,-10.0,residential,FY 2022-23 = 100,-1.0,2024-12-15,true,FIXTURE_RBI_DBIE_HPI_INVALID
