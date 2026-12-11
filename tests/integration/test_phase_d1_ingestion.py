@@ -122,11 +122,23 @@ def test_phase_d1_indian_normalizers_and_validators():
 
     # Index, CPI, Rental validator guardrails
     assert validate_index_observation(
-        {"index_series": "RBI_HPI_MUMBAI", "period_date": date(2024, 6, 30), "index_value": 112.4, "city_id": 1},
+        {
+            "index_series": "RBI_HPI_MUMBAI",
+            "index_category": "official_residential_index",
+            "period_date": date(2024, 6, 30),
+            "index_value": 112.4,
+            "city_id": 1,
+        },
         known_city_ids={1},
     ).is_valid
     assert not validate_index_observation(
-        {"index_series": "RBI_HPI_MUMBAI", "period_date": date(2024, 6, 30), "index_value": -5.0, "city_id": 1},
+        {
+            "index_series": "RBI_HPI_MUMBAI",
+            "index_category": "official_residential_index",
+            "period_date": date(2024, 6, 30),
+            "index_value": -5.0,
+            "city_id": 1,
+        },
         known_city_ids={1},
     ).is_valid
     assert not validate_cpi_indicator(
