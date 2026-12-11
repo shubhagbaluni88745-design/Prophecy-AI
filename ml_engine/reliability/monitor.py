@@ -318,6 +318,13 @@ def evaluate_model_drift_and_health(
         .group_by(Locality.city_id)
         .all()
     )
+    total_lst_counts = dict(
+        db.query(Locality.city_id, func.count(PropertyListing.id))
+        .join(PropertyListing, PropertyListing.locality_id == Locality.id)
+        .filter(PropertyListing.validation_status == "validated", PropertyListing.is_duplicate.is_(False))
+        .group_by(Locality.city_id)
+        .all()
+    )
 
     anom_city_counts = dict(db.query(Anomaly.city_id, func.count(Anomaly.id)).group_by(Anomaly.city_id).all())
 
@@ -347,6 +354,7 @@ def evaluate_model_drift_and_health(
         months = int(obs_total_months.get(c.id, 0))
         verified_months = int(obs_verified_months.get(c.id, 0))
         verified_lst = int(verified_lst_counts.get(c.id, 0))
+        total_lst = int(total_lst_counts.get(c.id, 0))
 
         # Engine A: Valuation requires trained production artifact + city holdout coverage; only TRAINED when non-synthetic
         val_available = has_val_prod and c.id in prod_bundle_city_ids
@@ -370,11 +378,11 @@ def evaluate_model_drift_and_health(
         else:
             fc_state = "unavailable" if months > 0 else "untrained"
 
-        # Engine C: Surveillance requires registered & evaluated Engine C model + verified data stream (never infer TRAINED from status string)
+        # Engine C: Surveillance requires registered & evaluated Engine C model + validated city cohort (never infer TRAINED from status string)
         anom_cnt = int(anom_city_counts.get(c.id, 0))
-        if verified_months >= 6 and has_verified_anom_model:
+        if verified_months >= 6 and verified_lst >= 20 and has_verified_anom_model:
             surv_state = "trained"
-        elif has_demo_anom_model and months >= 6 and (c.is_pilot or anom_cnt > 0):
+        elif has_demo_anom_model and months >= 12 and (c.is_pilot or total_lst >= 20):
             surv_state = "demonstration-only"
         elif months > 0 or anom_cnt > 0:
             surv_state = "unvalidated"
