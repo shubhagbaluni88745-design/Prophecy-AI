@@ -45,6 +45,7 @@ export interface CityItem {
   district_name?: string | null;
   metropolitan_region?: string | null;
   alternative_names?: string[];
+  capital_of_states?: string[];
   urban_classification?: string | null;
   census_population?: number | null;
   census_population_year?: number | null;
@@ -134,6 +135,8 @@ export interface SavedSearchItem {
   id: number;
   name: string;
   target_module: NavModule;
+  state_id?: number | null;
+  state_name?: string | null;
   city_id: number | null;
   city_name: string | null;
   locality_id: number | null;
@@ -157,6 +160,7 @@ export interface SavedReportSummary {
 }
 
 export interface NavigateScope {
+  stateId?: number | null;
   cityId?: number | null;
   localityId?: number | null;
   propertyCategory?: string;

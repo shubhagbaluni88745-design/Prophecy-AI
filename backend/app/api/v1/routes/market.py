@@ -27,10 +27,23 @@ from ml_engine.forecasting.forecaster import generate_market_forecast, get_city_
 router = APIRouter(prefix="/market", tags=["Market Intelligence & Forecasting"])
 
 
+def _build_capital_to_states(states: List[State]) -> Dict[str, List[str]]:
+    """Maps lower-cased capital city names to all Indian States/UTs they serve (including shared capitals)."""
+    mapping: Dict[str, List[str]] = {}
+    for st in states:
+        if st.capital:
+            for part in st.capital.split("/"):
+                cap_key = part.strip().lower()
+                if cap_key:
+                    mapping.setdefault(cap_key, []).append(st.name)
+    return mapping
+
+
 @router.get("/states")
 def get_geography_hierarchy(db: Session = Depends(get_db)):
     states = db.query(State).order_by(State.name.asc()).all()
     state_by_id = {s.id: s for s in states}
+    capital_to_states = _build_capital_to_states(states)
     districts = db.query(District).order_by(District.name.asc()).all()
     cities = db.query(City).order_by(City.is_pilot.desc(), City.data_coverage_score.desc(), City.name.asc()).all()
     localities = db.query(Locality).order_by(Locality.name.asc()).all()
@@ -73,6 +86,7 @@ def get_geography_hierarchy(db: Session = Depends(get_db)):
                 "district_name": c.district_name,
                 "metropolitan_region": c.metropolitan_region,
                 "alternative_names": c.alternative_names or [],
+                "capital_of_states": capital_to_states.get(c.name.lower(), []),
                 "urban_classification": c.urban_classification,
                 "census_population": c.census_population,
                 "census_population_year": c.census_population_year,
@@ -124,6 +138,7 @@ def get_geography_hierarchy(db: Session = Depends(get_db)):
 def list_cities(
     q: Optional[str] = Query(default=None),
     state_id: Optional[int] = Query(default=None),
+    state_code: Optional[str] = Query(default=None),
     region: Optional[str] = Query(default=None),
     city_group: Optional[str] = Query(default=None),
     status: Optional[str] = Query(default=None),
@@ -132,6 +147,8 @@ def list_cities(
     query = db.query(City, State).join(State, City.state_id == State.id)
     if state_id:
         query = query.filter(City.state_id == state_id)
+    if state_code:
+        query = query.filter(func.upper(State.code) == state_code.strip().upper())
     if region:
         query = query.filter(City.region.ilike(region))
     if city_group:
@@ -148,6 +165,7 @@ def list_cities(
         )
 
     loc_counts = dict(db.query(Locality.city_id, func.count(Locality.id)).group_by(Locality.city_id).all())
+    capital_to_states = _build_capital_to_states(db.query(State).all())
     rows = query.order_by(City.is_pilot.desc(), City.data_coverage_score.desc(), City.name.asc()).all()
     return {
         "total": len(rows),
@@ -161,6 +179,7 @@ def list_cities(
                 "district_name": c.district_name,
                 "metropolitan_region": c.metropolitan_region,
                 "alternative_names": c.alternative_names or [],
+                "capital_of_states": capital_to_states.get(c.name.lower(), []),
                 "urban_classification": c.urban_classification,
                 "census_population": c.census_population,
                 "census_population_year": c.census_population_year,
@@ -350,6 +369,14 @@ def get_market_trends(
     property_category: str = Query(default="apartment"),
     db: Session = Depends(get_db),
 ):
+    if state_id is not None and city_id is not None:
+        city_chk = db.query(City).filter(City.id == city_id).first()
+        if city_chk and city_chk.state_id != state_id:
+            raise HTTPException(
+                status_code=422,
+                detail=f"City '{city_chk.name}' (state_id={city_chk.state_id}) does not belong to state_id={state_id}.",
+            )
+
     q = (
         db.query(MarketObservation, Locality, City)
         .join(Locality, MarketObservation.locality_id == Locality.id)
@@ -404,10 +431,12 @@ def get_market_trends(
             }
         )
 
-    # Also return official/reference market indices for city if available
-    idx_q = db.query(MarketIndex)
+    # Also return official/reference market indices strictly scoped to selected city or state
+    idx_q = db.query(MarketIndex).outerjoin(City, MarketIndex.city_id == City.id)
     if city_id:
         idx_q = idx_q.filter(MarketIndex.city_id == city_id)
+    elif state_id:
+        idx_q = idx_q.filter(City.state_id == state_id)
     indices = [
         {
             "index_name": i.index_name,

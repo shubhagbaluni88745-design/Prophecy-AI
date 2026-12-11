@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -169,6 +169,7 @@ export const AIAssistantModule: React.FC<{
   const [showReportPanel, setShowReportPanel] = useState(false);
   const [reportType, setReportType] = useState<string>("city_market");
   const [repCityId, setRepCityId] = useState<string>("");
+  const didRepAutoInitRef = useRef<boolean>(false);
   const [repLocId, setRepLocId] = useState<string>("");
   const [repHorizon, setRepHorizon] = useState<number>(12);
   const [repPrice, setRepPrice] = useState<string>("12000000");
@@ -222,7 +223,8 @@ export const AIAssistantModule: React.FC<{
   }, [showReportPanel, activeGeo]);
 
   useEffect(() => {
-    if (activeGeo?.cities.length && !repCityId) {
+    if (activeGeo?.cities.length && !didRepAutoInitRef.current && !repCityId) {
+      didRepAutoInitRef.current = true;
       const noida = activeGeo.cities.find((c) => c.name === "Noida") || activeGeo.cities[0];
       setRepCityId(String(noida.id));
     }

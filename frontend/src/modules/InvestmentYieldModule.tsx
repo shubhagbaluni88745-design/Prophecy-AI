@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -271,14 +271,24 @@ const parseOptionalNum = (val: string): number | null => {
 
 export const InvestmentYieldModule: React.FC<{
   geo?: GeoHierarchy | null;
+  initialStateId?: number | null;
   initialCityId?: number | null;
   initialLocalityId?: number | null;
-}> = ({ geo = null, initialCityId = null, initialLocalityId = null }) => {
+  onScopeChange?: (scope: { stateId?: number | null; cityId?: number | null; localityId?: number | null }) => void;
+}> = ({
+  geo = null,
+  initialStateId = null,
+  initialCityId = null,
+  initialLocalityId = null,
+  onScopeChange,
+}) => {
   const [internalGeo, setInternalGeo] = useState<GeoHierarchy | null>(geo);
   const activeGeo = geo || internalGeo;
 
+  const [stateId, setStateId] = useState<string>(initialStateId ? String(initialStateId) : "");
   const [cityId, setCityId] = useState<string>(initialCityId ? String(initialCityId) : "");
   const [localityId, setLocalityId] = useState<string>(initialLocalityId ? String(initialLocalityId) : "");
+  const didAutoInitRef = useRef<boolean>(initialStateId != null || initialCityId != null);
   const [propertySegment, setPropertySegment] = useState<"residential" | "commercial">("residential");
   const [propertyType, setPropertyType] = useState("apartment");
   const [builtUpArea, setBuiltUpArea] = useState<string>("1500");
@@ -329,16 +339,29 @@ export const InvestmentYieldModule: React.FC<{
   }, [geo, internalGeo]);
 
   useEffect(() => {
-    if (initialCityId) setCityId(String(initialCityId));
-    if (initialLocalityId) setLocalityId(String(initialLocalityId));
-  }, [initialCityId, initialLocalityId]);
+    if (initialStateId != null) {
+      setStateId(String(initialStateId));
+      didAutoInitRef.current = true;
+    }
+    if (initialCityId != null) {
+      setCityId(String(initialCityId));
+      didAutoInitRef.current = true;
+    }
+    if (initialLocalityId != null) setLocalityId(String(initialLocalityId));
+  }, [initialStateId, initialCityId, initialLocalityId]);
 
   useEffect(() => {
-    if (activeGeo?.cities.length && !cityId) {
-      const noida = activeGeo.cities.find((c) => c.name === "Noida") || activeGeo.cities[0];
-      setCityId(String(noida.id));
-    }
-  }, [activeGeo, cityId]);
+    if (!activeGeo?.cities.length || didAutoInitRef.current || stateId || cityId) return;
+    didAutoInitRef.current = true;
+    const noida = activeGeo.cities.find((c) => c.name === "Noida") || activeGeo.cities[0];
+    setCityId(String(noida.id));
+  }, [activeGeo, stateId, cityId]);
+
+  const filteredCities = useMemo(() => {
+    const all = activeGeo?.cities || [];
+    if (!stateId) return all;
+    return all.filter((c) => c.state_id === Number(stateId));
+  }, [activeGeo, stateId]);
 
   const filteredLocalities = useMemo(() => {
     if (!activeGeo || !cityId) return [];
@@ -483,27 +506,71 @@ export const InvestmentYieldModule: React.FC<{
           </div>
 
           {/* Geography */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="space-y-2">
             <div>
-              <label className="text-slate-400 block mb-1" htmlFor="inv-city">
-                City ({activeGeo?.cities.length || 0}-City Registry)
+              <label className="text-slate-400 block mb-1" htmlFor="inv-state">
+                State / UT ({activeGeo?.states?.length || 0})
               </label>
               <select
-                id="inv-city"
-                value={cityId}
+                id="inv-state"
+                aria-label="Investment State or UT"
+                value={stateId}
                 onChange={(e) => {
-                  setCityId(e.target.value);
+                  const nextState = e.target.value;
+                  didAutoInitRef.current = true;
+                  setStateId(nextState);
+                  const matching = (activeGeo?.cities || []).filter(
+                    (c) => !nextState || c.state_id === Number(nextState)
+                  );
+                  const nextCity = matching[0] ? String(matching[0].id) : "";
+                  setCityId(nextCity);
                   setLocalityId("");
+                  onScopeChange?.({
+                    stateId: nextState ? Number(nextState) : null,
+                    cityId: nextCity ? Number(nextCity) : null,
+                    localityId: null,
+                  });
                 }}
                 className="w-full bg-navy-950 border border-slate-700 rounded px-2 py-1.5 text-slate-100"
               >
-                {activeGeo?.cities.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} ({c.data_availability_status.replace(/_/g, " ")})
+                <option value="">All States &amp; UTs</option>
+                {activeGeo?.states.map((s) => (
+                  <option key={s.id} value={String(s.id)}>
+                    {s.name}{s.is_union_territory ? " (UT)" : ""}
                   </option>
                 ))}
               </select>
             </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="text-slate-400 block mb-1" htmlFor="inv-city">
+                  City ({filteredCities.length} Cities)
+                </label>
+                <select
+                  id="inv-city"
+                  value={cityId}
+                  onChange={(e) => {
+                    const nextCity = e.target.value;
+                    didAutoInitRef.current = true;
+                    setCityId(nextCity);
+                    setLocalityId("");
+                    const matched = nextCity ? activeGeo?.cities.find((c) => c.id === Number(nextCity)) : null;
+                    if (matched && !stateId) setStateId(String(matched.state_id));
+                    onScopeChange?.({
+                      stateId: matched ? matched.state_id : stateId ? Number(stateId) : null,
+                      cityId: nextCity ? Number(nextCity) : null,
+                      localityId: null,
+                    });
+                  }}
+                  className="w-full bg-navy-950 border border-slate-700 rounded px-2 py-1.5 text-slate-100"
+                >
+                  {filteredCities.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({c.data_availability_status.replace(/_/g, " ")})
+                    </option>
+                  ))}
+                </select>
+              </div>
 
             <div>
               <label className="text-slate-400 block mb-1" htmlFor="inv-locality">
@@ -526,6 +593,7 @@ export const InvestmentYieldModule: React.FC<{
                   ))
                 )}
               </select>
+            </div>
             </div>
           </div>
 

@@ -61,12 +61,41 @@ const NAV_ITEMS: Array<{ id: NavModule; label: string; icon: React.ReactNode }> 
   { id: "settings", label: "Settings", icon: <Settings className="w-4 h-4" /> },
 ];
 
+const VALID_MODULES = new Set<NavModule>(NAV_ITEMS.map((n) => n.id));
+
+function parsePositiveIntParam(raw: string | null): number | null {
+  if (!raw) return null;
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+function readUrlGeoState(): { active: NavModule; scope: NavigateScope } {
+  if (typeof window === "undefined") return { active: "overview", scope: {} };
+  const params = new URLSearchParams(window.location.search);
+  const rawMod = params.get("module") as NavModule | null;
+  const active: NavModule = rawMod && VALID_MODULES.has(rawMod) ? rawMod : "overview";
+  const scope: NavigateScope = {};
+  const stateId = parsePositiveIntParam(params.get("state_id"));
+  const cityId = parsePositiveIntParam(params.get("city_id"));
+  const localityId = parsePositiveIntParam(params.get("locality_id"));
+  const scenarioId = parsePositiveIntParam(params.get("scenario_id"));
+  const reportRecordId = parsePositiveIntParam(params.get("report_id"));
+  if (stateId !== null) scope.stateId = stateId;
+  if (cityId !== null) scope.cityId = cityId;
+  else if (stateId !== null) scope.cityId = null;
+  if (localityId !== null) scope.localityId = localityId;
+  if (scenarioId !== null) scope.scenarioId = scenarioId;
+  if (reportRecordId !== null) scope.reportRecordId = reportRecordId;
+  return { active, scope };
+}
+
 export function App() {
-  const [active, setActive] = useState<NavModule>("overview");
+  const [initialUrlState] = useState(readUrlGeoState);
+  const [active, setActive] = useState<NavModule>(initialUrlState.active);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [geo, setGeo] = useState<GeoHierarchy | null>(null);
   const [compareIds, setCompareIds] = useState<number[]>([]);
-  const [navScope, setNavScope] = useState<NavigateScope>({});
+  const [navScope, setNavScope] = useState<NavigateScope>(initialUrlState.scope);
   const [preferences, setPreferences] = useState<UserPreferences | null>(null);
 
   const handleToggleCompare = (locId: number) => {
@@ -101,7 +130,7 @@ export function App() {
     apiFetch<UserPreferences>("/workspace/preferences")
       .then((prefs) => {
         setPreferences(prefs);
-        if (prefs.default_city_id && !navScope.cityId) {
+        if (prefs.default_city_id && navScope.stateId == null && !("cityId" in navScope)) {
           setNavScope((prev) => ({
             ...prev,
             cityId: prefs.default_city_id,
@@ -127,12 +156,51 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (active === "overview") params.delete("module");
+    else params.set("module", active);
+
+    const setOrDel = (key: string, val: number | null | undefined) => {
+      if (val != null && val > 0) params.set(key, String(val));
+      else params.delete(key);
+    };
+    setOrDel("state_id", navScope.stateId);
+    setOrDel("city_id", navScope.cityId);
+    setOrDel("locality_id", navScope.localityId);
+    setOrDel("scenario_id", navScope.scenarioId);
+    setOrDel("report_id", navScope.reportRecordId);
+
+    const qs = params.toString();
+    const nextUrl = `${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash}`;
+    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (nextUrl !== currentUrl) {
+      window.history.replaceState(null, "", nextUrl);
+    }
+  }, [active, navScope]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onPopState = () => {
+      const parsed = readUrlGeoState();
+      setActive(parsed.active);
+      setNavScope(parsed.scope);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
   const navigateTo = useCallback((target: NavModule, scope?: NavigateScope) => {
     if (scope) {
       setNavScope((prev) => ({ ...prev, ...scope }));
     }
     setActive(target);
     setSidebarOpen(false);
+  }, []);
+
+  const updateGeoScope = useCallback((partial: NavigateScope) => {
+    setNavScope((prev) => ({ ...prev, ...partial }));
   }, []);
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -157,8 +225,10 @@ export function App() {
     setPreferences(null);
   };
 
-  const effectiveCityId = navScope.cityId ?? preferences?.default_city_id ?? null;
-  const effectiveLocalityId = navScope.localityId ?? preferences?.default_locality_id ?? null;
+  const hasExplicitGeo = navScope.stateId != null || "cityId" in navScope;
+  const effectiveStateId = navScope.stateId ?? null;
+  const effectiveCityId = hasExplicitGeo ? (navScope.cityId ?? null) : (preferences?.default_city_id ?? null);
+  const effectiveLocalityId = hasExplicitGeo ? (navScope.localityId ?? null) : (preferences?.default_locality_id ?? null);
 
   const renderModule = () => {
     switch (active) {
@@ -168,32 +238,40 @@ export function App() {
         return (
           <MarketIntelligenceModule
             geo={geo}
+            initialStateId={effectiveStateId}
             initialCityId={effectiveCityId}
             initialLocalityId={effectiveLocalityId}
+            onScopeChange={updateGeoScope}
           />
         );
       case "forecasting":
         return (
           <PriceForecastingModule
             geo={geo}
+            initialStateId={effectiveStateId}
             initialCityId={effectiveCityId}
             initialLocalityId={effectiveLocalityId}
+            onScopeChange={updateGeoScope}
           />
         );
       case "valuation":
         return (
           <PropertyValuationModule
             geo={geo}
+            initialStateId={effectiveStateId}
             initialCityId={effectiveCityId}
             initialLocalityId={effectiveLocalityId}
+            onScopeChange={updateGeoScope}
           />
         );
       case "investment":
         return (
           <InvestmentYieldModule
             geo={geo}
+            initialStateId={effectiveStateId}
             initialCityId={effectiveCityId}
             initialLocalityId={effectiveLocalityId}
+            onScopeChange={updateGeoScope}
           />
         );
       case "simulation":
@@ -201,9 +279,11 @@ export function App() {
           <MarketSimulationModule
             user={user}
             geo={geo}
+            initialStateId={effectiveStateId}
             initialCityId={effectiveCityId}
             initialLocalityId={effectiveLocalityId}
             initialScenarioId={navScope.scenarioId ?? null}
+            onScopeChange={updateGeoScope}
           />
         );
       case "explorer":
@@ -212,8 +292,10 @@ export function App() {
             user={user}
             geo={geo}
             compareIds={compareIds}
+            initialStateId={effectiveStateId}
             initialCityId={effectiveCityId}
             initialLocalityId={effectiveLocalityId}
+            onScopeChange={updateGeoScope}
             onToggleCompare={handleToggleCompare}
             onOpenCompare={() => setActive("compare")}
             onOpenInvestment={(cityId, localityId) => navigateTo("investment", { cityId, localityId })}
@@ -228,7 +310,15 @@ export function App() {
           />
         );
       case "surveillance":
-        return <MarketSurveillanceModule user={user} geo={geo} />;
+        return (
+          <MarketSurveillanceModule
+            user={user}
+            geo={geo}
+            initialStateId={effectiveStateId}
+            initialCityId={effectiveCityId}
+            onScopeChange={updateGeoScope}
+          />
+        );
       case "news":
         return <NewsInfraModule />;
       case "assistant":

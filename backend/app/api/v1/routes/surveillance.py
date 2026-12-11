@@ -19,6 +19,7 @@ def list_anomalies(
     category: Optional[str] = Query(default=None),
     severity: Optional[str] = Query(default=None),
     status: Optional[str] = Query(default=None),
+    state_id: Optional[int] = Query(default=None),
     city_id: Optional[int] = Query(default=None),
     locality_id: Optional[int] = Query(default=None),
     page: int = Query(default=1, ge=1),
@@ -36,6 +37,8 @@ def list_anomalies(
         q = q.filter(Anomaly.severity == severity)
     if status:
         q = q.filter(Anomaly.status == status)
+    if state_id:
+        q = q.filter(City.state_id == state_id)
     if city_id:
         q = q.filter(Anomaly.city_id == city_id)
     if locality_id:

@@ -1,11 +1,14 @@
 import React, { useMemo, useState } from "react";
 import { ChevronDown, MapPin, Search } from "lucide-react";
-import { CityItem } from "../types/api";
+import { CityItem, StateItem } from "../types/api";
 import { AvailabilityBadge, Badge } from "./Badge";
 
 interface CitySelectorProps {
   cities: CityItem[];
+  states?: StateItem[];
+  selectedStateId?: number | null;
   selectedCityId: number | null;
+  onSelectState?: (stateId: number | null) => void;
   onSelectCity: (city: CityItem | null) => void;
 }
 
@@ -13,33 +16,63 @@ const REGIONS = ["All", "North", "West", "South", "East", "Central", "North-East
 
 export const CitySelector: React.FC<CitySelectorProps> = ({
   cities,
+  states = [],
+  selectedStateId = null,
   selectedCityId,
+  onSelectState,
   onSelectCity,
 }) => {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [regionFilter, setRegionFilter] = useState("All");
 
+  const availableStates = useMemo<StateItem[]>(() => {
+    if (states.length > 0) return states;
+    const seen = new Map<number, StateItem>();
+    cities.forEach((c) => {
+      if (c.state_id && !seen.has(c.state_id)) {
+        seen.set(c.state_id, {
+          id: c.state_id,
+          name: c.state_name || `State #${c.state_id}`,
+          code: c.state_code || "",
+          region: c.region || "India",
+          is_union_territory: c.is_union_territory,
+        });
+      }
+    });
+    return Array.from(seen.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [states, cities]);
+
   const selectedCity = useMemo(
     () => cities.find((c) => c.id === selectedCityId) || null,
     [cities, selectedCityId]
   );
 
+  const selectedState = useMemo(
+    () =>
+      availableStates.find(
+        (s) => s.id === (selectedStateId ?? selectedCity?.state_id ?? null)
+      ) || null,
+    [availableStates, selectedStateId, selectedCity]
+  );
+
   const filteredCities = useMemo(() => {
     const q = query.trim().toLowerCase();
     return cities.filter((c) => {
+      if (selectedStateId != null && c.state_id !== selectedStateId) return false;
       if (regionFilter !== "All" && (c.region || "") !== regionFilter) return false;
       if (!q) return true;
       return (
         c.name.toLowerCase().includes(q) ||
         (c.state_name || "").toLowerCase().includes(q) ||
+        (c.state_code || "").toLowerCase() === q ||
         (c.region || "").toLowerCase().includes(q) ||
         (c.district_name || "").toLowerCase().includes(q) ||
         (c.metropolitan_region || "").toLowerCase().includes(q) ||
         (c.alternative_names || []).some((alt) => alt.toLowerCase().includes(q))
       );
     });
-  }, [cities, query, regionFilter]);
+  }, [cities, query, regionFilter, selectedStateId]);
 
   const groupedByState = useMemo(() => {
     const groups: Record<string, { stateName: string; region: string; items: CityItem[] }> = {};
@@ -75,6 +108,16 @@ export const CitySelector: React.FC<CitySelectorProps> = ({
                     label={selectedCity.forecast_available ? "FORECAST READY" : "FORECAST UNAVAILABLE"}
                     tone={selectedCity.forecast_available ? "teal" : "rose"}
                   />
+                  {selectedCity.capital_of_states && selectedCity.capital_of_states.length > 1 && (
+                    <Badge label={`SHARED CAPITAL: ${selectedCity.capital_of_states.join(" / ")}`} tone="sky" />
+                  )}
+                </>
+              ) : selectedState ? (
+                <>
+                  <span>
+                    {selectedState.name}{selectedState.is_union_territory ? " (UT)" : ""} • {filteredCities.length} Tracked City(ies)
+                  </span>
+                  <Badge label={`${selectedState.code} SCOPE`} tone="teal" />
                 </>
               ) : (
                 <>
@@ -86,11 +129,30 @@ export const CitySelector: React.FC<CitySelectorProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          {selectedCity && (
+        <div className="flex flex-wrap items-center gap-2">
+          {onSelectState && (
+            <select
+              aria-label="Filter by State or Union Territory"
+              value={selectedStateId != null ? String(selectedStateId) : ""}
+              onChange={(e) => {
+                const raw = e.target.value;
+                onSelectState(raw ? Number(raw) : null);
+              }}
+              className="px-2.5 py-1.5 rounded bg-navy-950 border border-slate-700 text-xs text-slate-100 max-w-[220px]"
+            >
+              <option value="">All States &amp; UTs ({availableStates.length})</option>
+              {availableStates.map((st) => (
+                <option key={st.id} value={String(st.id)}>
+                  {st.name}{st.is_union_territory ? " (UT)" : ""} [{st.code}]
+                </option>
+              ))}
+            </select>
+          )}
+          {(selectedCity || selectedStateId != null) && (
             <button
               type="button"
               onClick={() => {
+                onSelectState?.(null);
                 onSelectCity(null);
                 setOpen(false);
               }}

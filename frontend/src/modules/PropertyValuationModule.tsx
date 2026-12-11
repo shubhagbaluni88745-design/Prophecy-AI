@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, AlertTriangle, Calculator, ChevronDown, Info, ShieldCheck } from "lucide-react";
 import { apiFetch, formatINR, formatPSF } from "../api/client";
 import { AvailabilityBadge, Badge, OriginBadge } from "../components/Badge";
@@ -100,14 +100,24 @@ interface ValuationResponse {
 
 export const PropertyValuationModule: React.FC<{
   geo: GeoHierarchy | null;
+  initialStateId?: number | null;
   initialCityId?: number | null;
   initialLocalityId?: number | null;
-}> = ({ geo, initialCityId = null, initialLocalityId = null }) => {
+  onScopeChange?: (scope: { stateId?: number | null; cityId?: number | null; localityId?: number | null }) => void;
+}> = ({
+  geo,
+  initialStateId = null,
+  initialCityId = null,
+  initialLocalityId = null,
+  onScopeChange,
+}) => {
   const [coverage, setCoverage] = useState<ValuationCoverageResponse | null>(null);
   const [showCoverageTable, setShowCoverageTable] = useState(false);
 
+  const [stateId, setStateId] = useState<string>(initialStateId ? String(initialStateId) : "");
   const [cityId, setCityId] = useState<string>(initialCityId ? String(initialCityId) : "");
   const [localityId, setLocalityId] = useState<string>(initialLocalityId ? String(initialLocalityId) : "");
+  const didAutoInitRef = useRef<boolean>(initialStateId != null || initialCityId != null);
   const [propertySegment, setPropertySegment] = useState("residential");
   const [propertyType, setPropertyType] = useState("apartment");
   const [builtUp, setBuiltUp] = useState(1650);
@@ -130,18 +140,49 @@ export const PropertyValuationModule: React.FC<{
       .catch(() => {});
   }, []);
 
+  const stateIdByCityId = useMemo(() => {
+    const m = new Map<number, number>();
+    (geo?.cities || []).forEach((c) => m.set(c.id, c.state_id));
+    return m;
+  }, [geo]);
+
+  const rawCityList = coverage?.cities?.length ? coverage.cities : geo?.cities || [];
+  const filteredValCities = useMemo(() => {
+    if (!stateId) return rawCityList;
+    const targetState = Number(stateId);
+    return rawCityList.filter((c: any) => {
+      const id = c.city_id ?? c.id;
+      const sid = c.state_id ?? stateIdByCityId.get(id);
+      return sid === targetState;
+    });
+  }, [rawCityList, stateId, stateIdByCityId]);
+
   const localities = (geo?.localities || []).filter((l) => !cityId || l.city_id === Number(cityId));
 
   useEffect(() => {
-    if (geo && !cityId) {
-      const noida = geo.cities.find((c) => c.name === "Noida");
-      if (noida) {
-        setCityId(String(noida.id));
-        const sec62 = geo.localities.find((l) => l.city_id === noida.id);
-        if (sec62) setLocalityId(String(sec62.id));
-      }
+    if (initialStateId != null) {
+      setStateId(String(initialStateId));
+      didAutoInitRef.current = true;
     }
-  }, [geo, cityId]);
+    if (initialCityId != null) {
+      setCityId(String(initialCityId));
+      didAutoInitRef.current = true;
+    }
+    if (initialLocalityId != null) {
+      setLocalityId(String(initialLocalityId));
+    }
+  }, [initialStateId, initialCityId, initialLocalityId]);
+
+  useEffect(() => {
+    if (!geo || didAutoInitRef.current || stateId || cityId) return;
+    didAutoInitRef.current = true;
+    const noida = geo.cities.find((c) => c.name === "Noida");
+    if (noida) {
+      setCityId(String(noida.id));
+      const sec62 = geo.localities.find((l) => l.city_id === noida.id);
+      if (sec62) setLocalityId(String(sec62.id));
+    }
+  }, [geo, stateId, cityId]);
 
   const selectedCoverageCity = useMemo(
     () => coverage?.cities?.find((c) => c.city_id === Number(cityId)) || null,
@@ -270,23 +311,66 @@ export const PropertyValuationModule: React.FC<{
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <form onSubmit={handleSubmit} className="lg:col-span-5 bg-navy-900 border border-slate-800 rounded-lg p-4 space-y-3 text-xs">
+          <div>
+            <label className="block text-slate-400 mb-1">
+              State / UT ({geo?.states?.length || 0})
+            </label>
+            <select
+              aria-label="Valuation State or UT"
+              value={stateId}
+              onChange={(e) => {
+                const nextState = e.target.value;
+                didAutoInitRef.current = true;
+                setStateId(nextState);
+                const matching = nextState
+                  ? rawCityList.filter((c: any) => (c.state_id ?? stateIdByCityId.get(c.city_id ?? c.id)) === Number(nextState))
+                  : rawCityList;
+                const firstCity: any = matching[0];
+                const cid = firstCity ? String(firstCity.city_id ?? firstCity.id) : "";
+                setCityId(cid);
+                const firstLoc = cid ? (geo?.localities || []).find((l) => l.city_id === Number(cid)) : null;
+                setLocalityId(firstLoc ? String(firstLoc.id) : "");
+                onScopeChange?.({
+                  stateId: nextState ? Number(nextState) : null,
+                  cityId: cid ? Number(cid) : null,
+                  localityId: firstLoc ? firstLoc.id : null,
+                });
+              }}
+              className="w-full bg-navy-950 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100"
+            >
+              <option value="">All States &amp; UTs</option>
+              {geo?.states.map((s) => (
+                <option key={s.id} value={String(s.id)}>
+                  {s.name}{s.is_union_territory ? " (UT)" : ""}
+                </option>
+              ))}
+            </select>
+          </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-slate-400 mb-1">
-                City ({coverage?.total_cities || geo?.cities?.length || 0} Indian Cities)
+                City ({filteredValCities.length} Cities)
               </label>
               <select
                 aria-label="Valuation City"
                 value={cityId}
                 onChange={(e) => {
                   const cid = e.target.value;
+                  didAutoInitRef.current = true;
                   setCityId(cid);
                   const first = (geo?.localities || []).find((l) => l.city_id === Number(cid));
                   setLocalityId(first ? String(first.id) : "");
+                  const sid = cid ? stateIdByCityId.get(Number(cid)) : null;
+                  if (sid != null && !stateId) setStateId(String(sid));
+                  onScopeChange?.({
+                    stateId: sid ?? (stateId ? Number(stateId) : null),
+                    cityId: cid ? Number(cid) : null,
+                    localityId: first ? first.id : null,
+                  });
                 }}
                 className="w-full bg-navy-950 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100"
               >
-                {(coverage?.cities?.length ? coverage.cities : geo?.cities || []).map((c: any) => {
+                {filteredValCities.map((c: any) => {
                   const id = c.city_id ?? c.id;
                   const name = c.city_name ?? c.name;
                   const ready = c.valuation_model_available ?? c.is_pilot;

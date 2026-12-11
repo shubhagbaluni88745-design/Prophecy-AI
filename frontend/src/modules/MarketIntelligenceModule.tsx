@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   CartesianGrid,
   Legend,
@@ -56,10 +56,18 @@ interface CompareResponse {
 
 export const MarketIntelligenceModule: React.FC<{
   geo: GeoHierarchy | null;
+  initialStateId?: number | null;
   initialCityId?: number | null;
   initialLocalityId?: number | null;
-}> = ({ geo, initialCityId = null, initialLocalityId = null }) => {
-  const [stateId, setStateId] = useState<string>("");
+  onScopeChange?: (scope: { stateId?: number | null; cityId?: number | null; localityId?: number | null }) => void;
+}> = ({
+  geo,
+  initialStateId = null,
+  initialCityId = null,
+  initialLocalityId = null,
+  onScopeChange,
+}) => {
+  const [stateId, setStateId] = useState<string>(initialStateId ? String(initialStateId) : "");
   const [cityId, setCityId] = useState<string>(initialCityId ? String(initialCityId) : "");
   const [localityId, setLocalityId] = useState<string>(initialLocalityId ? String(initialLocalityId) : "");
   const [compareLocId, setCompareLocId] = useState<string>("");
@@ -67,19 +75,34 @@ export const MarketIntelligenceModule: React.FC<{
   const [trends, setTrends] = useState<TrendsResponse | null>(null);
   const [comparison, setComparison] = useState<CompareResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const didAutoInitRef = useRef<boolean>(initialStateId != null || initialCityId != null);
 
   const cities = (geo?.cities || []).filter((c) => !stateId || c.state_id === Number(stateId));
   const localities = (geo?.localities || []).filter((l) => !cityId || l.city_id === Number(cityId));
+  const cityNameById = Object.fromEntries((geo?.cities || []).map((c) => [c.id, c.name]));
 
   useEffect(() => {
-    if (geo && !cityId) {
-      const noida = geo.cities.find((c) => c.name === "Noida");
-      if (noida) {
-        setStateId(String(noida.state_id));
-        setCityId(String(noida.id));
-      }
+    if (initialStateId != null) {
+      setStateId(String(initialStateId));
+      didAutoInitRef.current = true;
     }
-  }, [geo, cityId]);
+    if (initialCityId != null) {
+      setCityId(String(initialCityId));
+      didAutoInitRef.current = true;
+    }
+    if (initialLocalityId != null) {
+      setLocalityId(String(initialLocalityId));
+    }
+  }, [initialStateId, initialCityId, initialLocalityId]);
+
+  useEffect(() => {
+    if (!geo || didAutoInitRef.current || stateId || cityId) return;
+    didAutoInitRef.current = true;
+    const noida = geo.cities.find((c) => c.name === "Noida");
+    if (noida) {
+      setCityId(String(noida.id));
+    }
+  }, [geo, stateId, cityId]);
 
   useEffect(() => {
     setError(null);
@@ -131,36 +154,61 @@ export const MarketIntelligenceModule: React.FC<{
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 bg-navy-900 border border-slate-800 rounded-lg p-4">
         <div>
-          <label className="block text-[11px] text-slate-400 mb-1">State / UT</label>
+          <label htmlFor="mi-state-select" className="block text-[11px] text-slate-400 mb-1">State / UT</label>
           <select
+            id="mi-state-select"
+            aria-label="State or Union Territory"
             value={stateId}
             onChange={(e) => {
-              setStateId(e.target.value);
+              const nextState = e.target.value;
+              didAutoInitRef.current = true;
+              setStateId(nextState);
               setCityId("");
               setLocalityId("");
+              onScopeChange?.({
+                stateId: nextState ? Number(nextState) : null,
+                cityId: null,
+                localityId: null,
+              });
             }}
             className="w-full bg-navy-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100"
           >
-            <option value="">All States</option>
+            <option value="">All States &amp; UTs</option>
             {geo?.states.map((s) => (
-              <option key={s.id} value={s.id}>{s.name}</option>
+              <option key={s.id} value={String(s.id)}>
+                {s.name}{s.is_union_territory ? " (UT)" : ""}
+              </option>
             ))}
           </select>
         </div>
 
         <div>
-          <label className="block text-[11px] text-slate-400 mb-1">City</label>
+          <label htmlFor="mi-city-select" className="block text-[11px] text-slate-400 mb-1">City</label>
           <select
+            id="mi-city-select"
+            aria-label="Market Intelligence City"
             value={cityId}
             onChange={(e) => {
-              setCityId(e.target.value);
+              const nextCity = e.target.value;
+              didAutoInitRef.current = true;
+              setCityId(nextCity);
               setLocalityId("");
+              const matched = nextCity ? geo?.cities.find((c) => c.id === Number(nextCity)) : null;
+              const nextStateId = matched ? String(matched.state_id) : stateId;
+              if (matched && !stateId) {
+                setStateId(nextStateId);
+              }
+              onScopeChange?.({
+                stateId: nextStateId ? Number(nextStateId) : null,
+                cityId: nextCity ? Number(nextCity) : null,
+                localityId: null,
+              });
             }}
             className="w-full bg-navy-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100"
           >
-            <option value="">All Cities</option>
+            <option value="">All Cities{stateId ? ` (${cities.length})` : ""}</option>
             {cities.map((c) => (
-              <option key={c.id} value={c.id}>
+              <option key={c.id} value={String(c.id)}>
                 {c.name} {c.is_pilot ? "(Pilot)" : "(Expansion)"}
               </option>
             ))}
@@ -168,29 +216,43 @@ export const MarketIntelligenceModule: React.FC<{
         </div>
 
         <div>
-          <label className="block text-[11px] text-slate-400 mb-1">Locality</label>
+          <label htmlFor="mi-locality-select" className="block text-[11px] text-slate-400 mb-1">Locality</label>
           <select
+            id="mi-locality-select"
+            aria-label="Market Intelligence Locality"
             value={localityId}
-            onChange={(e) => setLocalityId(e.target.value)}
+            onChange={(e) => {
+              const nextLoc = e.target.value;
+              setLocalityId(nextLoc);
+              onScopeChange?.({
+                stateId: stateId ? Number(stateId) : null,
+                cityId: cityId ? Number(cityId) : null,
+                localityId: nextLoc ? Number(nextLoc) : null,
+              });
+            }}
             className="w-full bg-navy-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100"
           >
             <option value="">City Aggregate</option>
             {localities.map((l) => (
-              <option key={l.id} value={l.id}>{l.name}</option>
+              <option key={l.id} value={String(l.id)}>{l.name}</option>
             ))}
           </select>
         </div>
 
         <div>
-          <label className="block text-[11px] text-slate-400 mb-1">Compare Locality</label>
+          <label htmlFor="mi-compare-select" className="block text-[11px] text-slate-400 mb-1">Compare Locality</label>
           <select
+            id="mi-compare-select"
+            aria-label="Compare Locality"
             value={compareLocId}
             onChange={(e) => setCompareLocId(e.target.value)}
             className="w-full bg-navy-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100"
           >
             <option value="">None</option>
             {geo?.localities.map((l) => (
-              <option key={l.id} value={l.id}>{l.name}</option>
+              <option key={l.id} value={String(l.id)}>
+                {l.name} ({cityNameById[l.city_id] || ""})
+              </option>
             ))}
           </select>
         </div>

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -127,16 +127,28 @@ interface SimulationResponse {
 export const MarketSimulationModule: React.FC<{
   user: AuthUser | null;
   geo?: GeoHierarchy | null;
+  initialStateId?: number | null;
   initialCityId?: number | null;
   initialLocalityId?: number | null;
   initialScenarioId?: number | null;
-}> = ({ user, geo = null, initialCityId = null, initialLocalityId = null, initialScenarioId = null }) => {
+  onScopeChange?: (scope: { stateId?: number | null; cityId?: number | null; localityId?: number | null }) => void;
+}> = ({
+  user,
+  geo = null,
+  initialStateId = null,
+  initialCityId = null,
+  initialLocalityId = null,
+  initialScenarioId = null,
+  onScopeChange,
+}) => {
   const [internalGeo, setInternalGeo] = useState<GeoHierarchy | null>(geo);
   const activeGeo = geo || internalGeo;
 
   const [scenarioName, setScenarioName] = useState("Rate Hike & Supply Test");
+  const [stateId, setStateId] = useState<string>(initialStateId ? String(initialStateId) : "");
   const [cityId, setCityId] = useState<string>(initialCityId ? String(initialCityId) : "");
   const [localityId, setLocalityId] = useState<string>(initialLocalityId ? String(initialLocalityId) : "");
+  const didAutoInitRef = useRef<boolean>(initialStateId != null || initialCityId != null);
   const [horizonMonths, setHorizonMonths] = useState<number>(12);
 
   // 9 Explicit Scenario Assumptions
@@ -175,11 +187,29 @@ export const MarketSimulationModule: React.FC<{
   }, [geo, internalGeo]);
 
   useEffect(() => {
-    if (activeGeo?.cities.length && !cityId) {
-      const noida = activeGeo.cities.find((c) => c.name === "Noida") || activeGeo.cities[0];
-      setCityId(String(noida.id));
+    if (initialStateId != null) {
+      setStateId(String(initialStateId));
+      didAutoInitRef.current = true;
     }
-  }, [activeGeo, cityId]);
+    if (initialCityId != null) {
+      setCityId(String(initialCityId));
+      didAutoInitRef.current = true;
+    }
+    if (initialLocalityId != null) setLocalityId(String(initialLocalityId));
+  }, [initialStateId, initialCityId, initialLocalityId]);
+
+  useEffect(() => {
+    if (!activeGeo?.cities.length || didAutoInitRef.current || stateId || cityId) return;
+    didAutoInitRef.current = true;
+    const noida = activeGeo.cities.find((c) => c.name === "Noida") || activeGeo.cities[0];
+    setCityId(String(noida.id));
+  }, [activeGeo, stateId, cityId]);
+
+  const filteredCities = useMemo(() => {
+    const all = activeGeo?.cities || [];
+    if (!stateId) return all;
+    return all.filter((c) => c.state_id === Number(stateId));
+  }, [activeGeo, stateId]);
 
   const cityLocalities = useMemo(() => {
     if (!activeGeo || !cityId) return [];
@@ -486,6 +516,39 @@ export const MarketSimulationModule: React.FC<{
             <input id="sim-name" type="text" value={scenarioName} onChange={(e) => setScenarioName(e.target.value)} className="w-full bg-navy-950 border border-slate-700 rounded px-2 py-1.5 text-slate-100" />
           </div>
 
+          <div>
+            <label className="text-slate-400 block mb-1" htmlFor="sim-state">State / UT</label>
+            <select
+              id="sim-state"
+              aria-label="Simulation State or UT"
+              value={stateId}
+              onChange={(e) => {
+                const nextState = e.target.value;
+                didAutoInitRef.current = true;
+                setStateId(nextState);
+                const matching = (activeGeo?.cities || []).filter(
+                  (c) => !nextState || c.state_id === Number(nextState)
+                );
+                const nextCity = matching[0] ? String(matching[0].id) : "";
+                setCityId(nextCity);
+                setLocalityId("");
+                onScopeChange?.({
+                  stateId: nextState ? Number(nextState) : null,
+                  cityId: nextCity ? Number(nextCity) : null,
+                  localityId: null,
+                });
+              }}
+              className="w-full bg-navy-950 border border-slate-700 rounded px-2 py-1.5 text-slate-100"
+            >
+              <option value="">All States &amp; UTs</option>
+              {activeGeo?.states.map((s) => (
+                <option key={s.id} value={String(s.id)}>
+                  {s.name}{s.is_union_territory ? " (UT)" : ""}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <div className="grid grid-cols-2 gap-2">
             <div>
               <label className="text-slate-400 block mb-1" htmlFor="sim-city">City</label>
@@ -493,12 +556,21 @@ export const MarketSimulationModule: React.FC<{
                 id="sim-city"
                 value={cityId}
                 onChange={(e) => {
-                  setCityId(e.target.value);
+                  const nextCity = e.target.value;
+                  didAutoInitRef.current = true;
+                  setCityId(nextCity);
                   setLocalityId("");
+                  const matched = nextCity ? activeGeo?.cities.find((c) => c.id === Number(nextCity)) : null;
+                  if (matched && !stateId) setStateId(String(matched.state_id));
+                  onScopeChange?.({
+                    stateId: matched ? matched.state_id : stateId ? Number(stateId) : null,
+                    cityId: nextCity ? Number(nextCity) : null,
+                    localityId: null,
+                  });
                 }}
                 className="w-full bg-navy-950 border border-slate-700 rounded px-2 py-1.5 text-slate-100"
               >
-                {activeGeo?.cities.map((c) => (
+                {filteredCities.map((c) => (
                   <option key={c.id} value={c.id}>{c.name}</option>
                 ))}
               </select>

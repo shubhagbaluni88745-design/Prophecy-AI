@@ -69,8 +69,20 @@ def tool_search_cities_and_localities(
     city_q = db.query(City, State).join(State, City.state_id == State.id)
     if validated.city_name:
         city_q = city_q.filter(City.name.ilike(f"%{validated.city_name}%"))
+    matched_state_obj: Optional[State] = None
     if validated.state_name:
-        city_q = city_q.filter(State.name.ilike(f"%{validated.state_name}%"))
+        st_key = validated.state_name.strip().lower()
+        code_aliases = {"ut": "UK", "od": "OR", "tg": "TS", "ct": "CG", "dh": "DN", "dd": "DN"}
+        target_code = code_aliases.get(st_key, st_key.upper())
+        matched_state_obj = (
+            db.query(State)
+            .filter((func.lower(State.name) == st_key) | (func.upper(State.code) == target_code))
+            .first()
+        )
+        if matched_state_obj:
+            city_q = city_q.filter(City.state_id == matched_state_obj.id)
+        else:
+            city_q = city_q.filter(State.name.ilike(f"%{validated.state_name}%"))
     if validated.query:
         city_q = city_q.filter(
             City.name.ilike(f"%{validated.query}%")
@@ -88,6 +100,8 @@ def tool_search_cities_and_localities(
     )
 
     loc_q = db.query(Locality, City).join(City, Locality.city_id == City.id)
+    if matched_state_obj:
+        loc_q = loc_q.filter(City.state_id == matched_state_obj.id)
     if validated.city_name:
         loc_q = loc_q.filter(City.name.ilike(f"%{validated.city_name}%"))
     if validated.query:

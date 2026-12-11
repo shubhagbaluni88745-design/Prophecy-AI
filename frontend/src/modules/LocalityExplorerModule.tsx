@@ -157,8 +157,10 @@ export const LocalityExplorerModule: React.FC<{
   user?: AuthUser | null;
   geo?: GeoHierarchy | null;
   compareIds?: number[];
+  initialStateId?: number | null;
   initialCityId?: number | null;
   initialLocalityId?: number | null;
+  onScopeChange?: (scope: { stateId?: number | null; cityId?: number | null; localityId?: number | null }) => void;
   onToggleCompare?: (id: number) => void;
   onOpenCompare?: () => void;
   onOpenInvestment?: (cityId: number | null, localityId: number | null) => void;
@@ -166,13 +168,16 @@ export const LocalityExplorerModule: React.FC<{
   user = null,
   geo = null,
   compareIds = [],
+  initialStateId = null,
   initialCityId = null,
   initialLocalityId = null,
+  onScopeChange,
   onToggleCompare,
   onOpenCompare,
   onOpenInvestment,
 }) => {
   const [cities, setCities] = useState<CityItem[]>(geo?.cities || []);
+  const [selectedStateId, setSelectedStateId] = useState<number | null>(initialStateId);
   const [selectedCityId, setSelectedCityId] = useState<number | null>(initialCityId);
   const [watchlistIds, setWatchlistIds] = useState<Record<number, number>>({});
   const [explorerFeedback, setExplorerFeedback] = useState<string | null>(null);
@@ -262,7 +267,7 @@ export const LocalityExplorerModule: React.FC<{
           locality_id: selectedId,
           property_category: category || "apartment",
           property_segment: segment || "residential",
-          filters: { search, priceBand, infraKm, growthCat },
+          filters: { state_id: selectedStateId, search, priceBand, infraKm, growthCat },
         }),
       });
       setExplorerFeedback(`Saved search "${label}".`);
@@ -282,16 +287,24 @@ export const LocalityExplorerModule: React.FC<{
     }
   }, [geo]);
 
+  // Sync external initialStateId / initialCityId / initialLocalityId cleanly
+  useEffect(() => {
+    if (initialStateId != null) setSelectedStateId(initialStateId);
+    if (initialCityId != null) setSelectedCityId(initialCityId);
+    if (initialLocalityId != null) setSelectedId(initialLocalityId);
+  }, [initialStateId, initialCityId, initialLocalityId]);
+
   const selectedCity = useMemo(
     () => cities.find((c) => c.id === selectedCityId) || null,
     [cities, selectedCityId]
   );
 
-  // Fetch filtered localities
+  // Fetch filtered localities (strictly respecting selectedCityId & selectedStateId)
   useEffect(() => {
     setLoadingList(true);
     const params = new URLSearchParams({ page_size: "100" });
-    if (selectedCityId) params.set("city_id", String(selectedCityId));
+    if (selectedStateId != null) params.set("state_id", String(selectedStateId));
+    if (selectedCityId != null) params.set("city_id", String(selectedCityId));
     if (search.trim()) params.set("q", search.trim());
     if (segment) params.set("property_segment", segment);
     if (category) params.set("property_category", category);
@@ -315,15 +328,22 @@ export const LocalityExplorerModule: React.FC<{
       })
       .catch(() => setLocalities([]))
       .finally(() => setLoadingList(false));
-  }, [selectedCityId, search, segment, category, priceBand, infraKm, growthCat]);
+  }, [selectedStateId, selectedCityId, search, segment, category, priceBand, infraKm, growthCat]);
 
-  // Fetch city-scoped or global infrastructure overlays
+  // Fetch city-scoped or global infrastructure overlays (respecting state selection when no city selected)
   useEffect(() => {
     const q = selectedCityId ? `?city_id=${selectedCityId}` : "";
     apiFetch<{ items: InfraItem[] }>(`/infrastructure${q}`)
-      .then((res) => setInfra(res.items))
+      .then((res) => {
+        if (selectedStateId != null && selectedCityId == null) {
+          const stateCityIds = new Set(cities.filter((c) => c.state_id === selectedStateId).map((c) => c.id));
+          setInfra((res.items || []).filter((p: any) => p.city_id != null && stateCityIds.has(p.city_id)));
+        } else {
+          setInfra(res.items || []);
+        }
+      })
       .catch(() => {});
-  }, [selectedCityId]);
+  }, [selectedCityId, selectedStateId, cities]);
 
   // Fetch rich locality details
   useEffect(() => {
@@ -338,7 +358,8 @@ export const LocalityExplorerModule: React.FC<{
   useEffect(() => {
     let active = true;
     const params = new URLSearchParams();
-    if (selectedCityId) params.set("city_id", String(selectedCityId));
+    if (selectedStateId != null) params.set("state_id", String(selectedStateId));
+    if (selectedCityId != null) params.set("city_id", String(selectedCityId));
     if (selectedId) params.set("selected_locality_id", String(selectedId));
     if (category) params.set("property_category", category);
     if (segment) params.set("property_segment", segment);
@@ -367,13 +388,49 @@ export const LocalityExplorerModule: React.FC<{
     return () => {
       active = false;
     };
-  }, [selectedCityId, selectedId, category, segment, heatmapMetric]);
+  }, [selectedStateId, selectedCityId, selectedId, category, segment, heatmapMetric]);
+
+  const handleSelectState = (stateId: number | null) => {
+    setSelectedStateId(stateId);
+    const keepCity =
+      stateId != null &&
+      selectedCity &&
+      selectedCity.state_id === stateId;
+    const nextCityId = keepCity ? selectedCity.id : null;
+    setSelectedCityId(nextCityId);
+    if (!keepCity) {
+      setSelectedId(null);
+      setDetail(null);
+    }
+    onScopeChange?.({
+      stateId,
+      cityId: nextCityId,
+      localityId: keepCity ? selectedId : null,
+    });
+    if (stateId != null && !keepCity) {
+      const stateCities = cities.filter((c) => c.state_id === stateId);
+      if (stateCities.length > 0) {
+        const avgLat = stateCities.reduce((acc, c) => acc + c.latitude, 0) / stateCities.length;
+        const avgLon = stateCities.reduce((acc, c) => acc + c.longitude, 0) / stateCities.length;
+        setFocusCenter({
+          lat: avgLat,
+          lon: avgLon,
+          zoom: stateCities.length === 1 ? 10 : 7,
+          key: `state-${stateId}-${Date.now()}`,
+        });
+      }
+    } else if (stateId == null && !nextCityId) {
+      setFocusCenter({ lat: 23.5937, lon: 78.9629, zoom: 5, key: `india-${Date.now()}` });
+    }
+  };
 
   const handleSelectCity = (city: CityItem | null) => {
     if (city) {
+      setSelectedStateId(city.state_id);
       setSelectedCityId(city.id);
       setSelectedId(null);
       setDetail(null);
+      onScopeChange?.({ stateId: city.state_id, cityId: city.id, localityId: null });
       setFocusCenter({
         lat: city.latitude,
         lon: city.longitude,
@@ -382,6 +439,16 @@ export const LocalityExplorerModule: React.FC<{
       });
     } else {
       setSelectedCityId(null);
+      onScopeChange?.({ stateId: selectedStateId, cityId: null, localityId: null });
+      if (selectedStateId != null) {
+        const stateCities = cities.filter((c) => c.state_id === selectedStateId);
+        if (stateCities.length > 0) {
+          const avgLat = stateCities.reduce((acc, c) => acc + c.latitude, 0) / stateCities.length;
+          const avgLon = stateCities.reduce((acc, c) => acc + c.longitude, 0) / stateCities.length;
+          setFocusCenter({ lat: avgLat, lon: avgLon, zoom: 7, key: `state-${selectedStateId}-${Date.now()}` });
+          return;
+        }
+      }
       setFocusCenter({
         lat: 23.5937,
         lon: 78.9629,
@@ -429,10 +496,13 @@ export const LocalityExplorerModule: React.FC<{
         )}
       </div>
 
-      {/* Searchable India-Wide City Selector */}
+      {/* Searchable India-Wide State & City Selector */}
       <CitySelector
         cities={cities}
+        states={geo?.states || []}
+        selectedStateId={selectedStateId}
         selectedCityId={selectedCityId}
+        onSelectState={handleSelectState}
         onSelectCity={handleSelectCity}
       />
 

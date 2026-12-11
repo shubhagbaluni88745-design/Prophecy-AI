@@ -19,6 +19,7 @@ from backend.app.db.models import (
     MarketScenario,
     ModelRegistry,
     SavedSearch,
+    State,
     User,
     UserPreference,
     WatchlistLocality,
@@ -245,7 +246,8 @@ def list_saved_searches(
         .limit(50)
         .all()
     )
-    city_map = {c.id: c.name for c in db.query(City).all()}
+    all_states = {s.id: s.name for s in db.query(State).all()}
+    all_cities = {c.id: c for c in db.query(City).all()}
     loc_map = {l.id: l.name for l in db.query(Locality).all()}
     return {
         "items": [
@@ -253,8 +255,12 @@ def list_saved_searches(
                 "id": s.id,
                 "name": s.name,
                 "target_module": s.target_module,
+                "state_id": all_cities[s.city_id].state_id if s.city_id in all_cities else None,
+                "state_name": (
+                    all_states.get(all_cities[s.city_id].state_id) if s.city_id in all_cities else None
+                ),
                 "city_id": s.city_id,
-                "city_name": city_map.get(s.city_id) if s.city_id else None,
+                "city_name": all_cities[s.city_id].name if s.city_id in all_cities else None,
                 "locality_id": s.locality_id,
                 "locality_name": loc_map.get(s.locality_id) if s.locality_id else None,
                 "property_category": s.property_category,

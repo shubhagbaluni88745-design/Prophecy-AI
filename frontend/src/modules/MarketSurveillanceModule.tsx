@@ -146,11 +146,21 @@ function trendBadgeTone(cls: string): "emerald" | "teal" | "amber" | "rose" | "s
   return "slate";
 }
 
-export const MarketSurveillanceModule: React.FC<{ user: AuthUser | null; geo?: GeoHierarchy | null }> = ({
+export const MarketSurveillanceModule: React.FC<{
+  user: AuthUser | null;
+  geo?: GeoHierarchy | null;
+  initialStateId?: number | null;
+  initialCityId?: number | null;
+  onScopeChange?: (scope: { stateId?: number | null; cityId?: number | null; localityId?: number | null }) => void;
+}> = ({
   user,
   geo,
+  initialStateId = null,
+  initialCityId = null,
+  onScopeChange,
 }) => {
-  const [cityId, setCityId] = useState<string>("");
+  const [stateId, setStateId] = useState<string>(initialStateId ? String(initialStateId) : "");
+  const [cityId, setCityId] = useState<string>(initialCityId ? String(initialCityId) : "");
   const [localityId, setLocalityId] = useState<string>("");
   const [category, setCategory] = useState("");
   const [severity, setSeverity] = useState("");
@@ -166,7 +176,10 @@ export const MarketSurveillanceModule: React.FC<{ user: AuthUser | null; geo?: G
   const [error, setError] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
-  const cities = geo?.cities || [];
+  const cities = useMemo(
+    () => (geo?.cities || []).filter((c) => !stateId || c.state_id === Number(stateId)),
+    [geo, stateId]
+  );
   const filteredLocalities = useMemo(() => {
     const locs = geo?.localities || [];
     if (!cityId) return locs;
@@ -181,6 +194,7 @@ export const MarketSurveillanceModule: React.FC<{ user: AuthUser | null; geo?: G
       if (category) params.set("category", category);
       if (severity) params.set("severity", severity);
       if (statusFilter) params.set("status", statusFilter);
+      if (stateId) params.set("state_id", stateId);
       if (cityId) params.set("city_id", cityId);
       if (localityId) params.set("locality_id", localityId);
 
@@ -216,15 +230,33 @@ export const MarketSurveillanceModule: React.FC<{ user: AuthUser | null; geo?: G
     } finally {
       setLoading(false);
     }
-  }, [category, severity, statusFilter, cityId, localityId]);
+  }, [category, severity, statusFilter, stateId, cityId, localityId]);
 
   useEffect(() => {
     load();
   }, [load]);
 
+  const handleStateChange = (newStateId: string) => {
+    setStateId(newStateId);
+    setCityId("");
+    setLocalityId("");
+    onScopeChange?.({
+      stateId: newStateId ? Number(newStateId) : null,
+      cityId: null,
+      localityId: null,
+    });
+  };
+
   const handleCityChange = (newCityId: string) => {
     setCityId(newCityId);
     setLocalityId("");
+    const matched = newCityId ? (geo?.cities || []).find((c) => c.id === Number(newCityId)) : null;
+    if (matched && !stateId) setStateId(String(matched.state_id));
+    onScopeChange?.({
+      stateId: matched ? matched.state_id : stateId ? Number(stateId) : null,
+      cityId: newCityId ? Number(newCityId) : null,
+      localityId: null,
+    });
   };
 
   const runScan = async () => {
@@ -299,6 +331,20 @@ export const MarketSurveillanceModule: React.FC<{ user: AuthUser | null; geo?: G
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs">
+          <select
+            aria-label="Surveillance State or UT"
+            value={stateId}
+            onChange={(e) => handleStateChange(e.target.value)}
+            className="bg-navy-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100"
+          >
+            <option value="">All States &amp; UTs</option>
+            {(geo?.states || []).map((s) => (
+              <option key={s.id} value={String(s.id)}>
+                {s.name}{s.is_union_territory ? " (UT)" : ""}
+              </option>
+            ))}
+          </select>
+
           <select
             aria-label="Surveillance City"
             value={cityId}
