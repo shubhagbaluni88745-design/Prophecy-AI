@@ -576,11 +576,36 @@ class Notification(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     alert_id: Mapped[Optional[int]] = mapped_column(ForeignKey("alerts.id", ondelete="SET NULL"), nullable=True, index=True)
     user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    category: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    source_event_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("automation_events.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    related_execution_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("automation_executions.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    city_id: Mapped[Optional[int]] = mapped_column(ForeignKey("cities.id", ondelete="SET NULL"), nullable=True, index=True)
+    locality_id: Mapped[Optional[int]] = mapped_column(ForeignKey("localities.id", ondelete="SET NULL"), nullable=True, index=True)
+    dedup_key: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, index=True)
     title: Mapped[str] = mapped_column(String(220), nullable=False)
     message: Mapped[str] = mapped_column(Text, nullable=False)
     severity: Mapped[str] = mapped_column(String(24), default="info")
     metadata_json: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict)
     is_read: Mapped[bool] = mapped_column(Boolean, default=False)
+    acknowledged_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    acknowledged_by_user_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    delivery_channel: Mapped[str] = mapped_column(String(32), default="in_app", server_default="in_app")
+    email_delivery_status: Mapped[str] = mapped_column(
+        String(32),
+        default="disabled_not_configured",
+        server_default="disabled_not_configured",
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -641,6 +666,12 @@ class UserPreference(Base):
     compact_density: Mapped[bool] = mapped_column(Boolean, default=False)
     notify_price_alerts: Mapped[bool] = mapped_column(Boolean, default=True)
     notify_drift_alerts: Mapped[bool] = mapped_column(Boolean, default=True)
+    notify_system_failures: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    notify_data_quality: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    notify_automation_events: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    minimum_notification_severity: Mapped[str] = mapped_column(String(24), default="info", server_default="info")
+    in_app_notifications_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    email_notifications_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     dashboard_widgets_json: Mapped[Dict[str, Any]] = mapped_column(
         JSON,
         default=lambda: {"watchlist": True, "alerts": True, "reports": True, "scenarios": True, "model_health": True},
@@ -734,6 +765,17 @@ class AutomationExecution(Base):
     )
     execution_status: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
     trigger_type: Mapped[str] = mapped_column(String(24), nullable=False, default="scheduled")
+    correlation_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    parent_workflow_run_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("automation_workflow_runs.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    trigger_event_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("automation_events.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     attempt_number: Mapped[int] = mapped_column(Integer, default=1)
     started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -747,3 +789,108 @@ class AutomationExecution(Base):
     __table_args__ = (
         Index("ix_automation_exec_job_started", "job_id", "started_at"),
     )
+
+
+class AutomationEvent(Base):
+    __tablename__ = "automation_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    event_uid: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    event_source: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    correlation_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    idempotency_key: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
+    payload_json: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict)
+    processing_status: Mapped[str] = mapped_column(String(24), default="PENDING", server_default="PENDING", index=True)
+    retry_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    max_retries: Mapped[int] = mapped_column(Integer, default=3, server_default="3")
+    next_retry_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    processed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    processing_duration_ms: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    error_details: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    result_summary_json: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict)
+    source_execution_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("automation_executions.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (
+        Index("ix_automation_events_status_retry", "processing_status", "next_retry_at"),
+    )
+
+
+class AutomationEventRule(Base):
+    __tablename__ = "automation_event_rules"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    rule_key: Mapped[str] = mapped_column(String(80), unique=True, nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    severity: Mapped[str] = mapped_column(String(24), default="warning", server_default="warning")
+    is_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1", index=True)
+    cooldown_minutes: Mapped[int] = mapped_column(Integer, default=60, server_default="60")
+    dedup_window_minutes: Mapped[int] = mapped_column(Integer, default=120, server_default="120")
+    action_type: Mapped[str] = mapped_column(String(32), default="notify", server_default="notify")
+    target_workflow_key: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    notification_category: Mapped[str] = mapped_column(String(64), nullable=False)
+    threshold_note: Mapped[str] = mapped_column(Text, default="", server_default="")
+    last_triggered_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class AutomationWorkflow(Base):
+    __tablename__ = "automation_workflows"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    workflow_key: Mapped[str] = mapped_column(String(80), unique=True, nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", server_default="")
+    is_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1", index=True)
+    steps_json: Mapped[List[Dict[str, Any]]] = mapped_column(JSON, default=list)
+    last_run_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    last_run_status: Mapped[Optional[str]] = mapped_column(String(24), nullable=True, index=True)
+    last_run_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    runs: Mapped[List["AutomationWorkflowRun"]] = relationship(
+        back_populates="workflow",
+        cascade="all, delete-orphan",
+    )
+
+
+class AutomationWorkflowRun(Base):
+    __tablename__ = "automation_workflow_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    workflow_id: Mapped[int] = mapped_column(
+        ForeignKey("automation_workflows.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    triggered_by_user_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    trigger_type: Mapped[str] = mapped_column(String(24), default="manual", server_default="manual")
+    correlation_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    trigger_event_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("automation_events.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    status: Mapped[str] = mapped_column(String(24), default="RUNNING", server_default="RUNNING", index=True)
+    step_results_json: Mapped[List[Dict[str, Any]]] = mapped_column(JSON, default=list)
+    summary_json: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict)
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    duration_ms: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    workflow: Mapped["AutomationWorkflow"] = relationship(back_populates="runs")

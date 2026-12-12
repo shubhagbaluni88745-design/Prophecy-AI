@@ -21,10 +21,15 @@
 .\scripts\backup_db.ps1
 ```
 
-### Verify / Upgrade Alembic Revision (`c3d4e5f6a7b8`)
+### Verify / Upgrade Alembic Revision (`d4e5f6a7b8c9`)
 ```powershell
 .\.venv\Scripts\python.exe -m alembic upgrade head
 .\.venv\Scripts\python.exe -m alembic current
+```
+
+### Roll Back Phase A2 Schema Only (Preserving Phase A1 Data)
+```powershell
+.\.venv\Scripts\python.exe -m alembic downgrade c3d4e5f6a7b8
 ```
 
 ### Restore From Backup (if needed)

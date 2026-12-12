@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Bookmark, CheckCircle2, KeyRound, Plus, Shield, Sliders, Star, Trash2 } from "lucide-react";
+import { Bell, Bookmark, CheckCircle2, KeyRound, MailX, Plus, Shield, Sliders, Star, Trash2 } from "lucide-react";
 import { apiFetch } from "../api/client";
 import { Badge } from "../components/Badge";
 import type {
@@ -51,6 +51,16 @@ export const SettingsModule: React.FC<{
   const [editSearchId, setEditSearchId] = useState<number | null>(null);
   const [editSearchName, setEditSearchName] = useState("");
 
+  // Phase A2 Notification Channel & Severity Preferences
+  const [inAppEnabled, setInAppEnabled] = useState<boolean>(true);
+  const [emailEnabled, setEmailEnabled] = useState<boolean>(false);
+  const [emailConfigured, setEmailConfigured] = useState<boolean>(false);
+  const [minSeverity, setMinSeverity] = useState<"info" | "warning" | "critical">("info");
+  const [notifySystemFailures, setNotifySystemFailures] = useState<boolean>(true);
+  const [notifyDataQuality, setNotifyDataQuality] = useState<boolean>(true);
+  const [notifyAutomationEvents, setNotifyAutomationEvents] = useState<boolean>(true);
+  const [notifPrefMsg, setNotifPrefMsg] = useState<string | null>(null);
+
   useEffect(() => {
     fetch("/health")
       .then((r) => r.json())
@@ -87,8 +97,56 @@ export const SettingsModule: React.FC<{
         if (p.dashboard_widgets) setWidgets(p.dashboard_widgets);
       })
       .catch(() => {});
+    apiFetch<{
+      in_app_notifications_enabled: boolean;
+      email_notifications_enabled: boolean;
+      email_delivery_available: boolean;
+      minimum_notification_severity: "info" | "warning" | "critical";
+      notify_system_failures: boolean;
+      notify_data_quality: boolean;
+      notify_automation_events: boolean;
+    }>("/notifications/preferences")
+      .then((np) => {
+        setInAppEnabled(np.in_app_notifications_enabled);
+        setEmailEnabled(np.email_notifications_enabled);
+        setEmailConfigured(np.email_delivery_available);
+        setMinSeverity(np.minimum_notification_severity || "info");
+        setNotifySystemFailures(np.notify_system_failures);
+        setNotifyDataQuality(np.notify_data_quality);
+        setNotifyAutomationEvents(np.notify_automation_events);
+      })
+      .catch(() => {});
     loadWorkspaceLists();
   }, [user?.id]);
+
+  const handleSaveNotificationPrefs = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNotifPrefMsg(null);
+    try {
+      const saved = await apiFetch<{
+        email_notifications_enabled: boolean;
+        email_delivery_available: boolean;
+        warning?: string;
+      }>("/notifications/preferences", {
+        method: "PUT",
+        body: JSON.stringify({
+          in_app_notifications_enabled: inAppEnabled,
+          email_notifications_enabled: emailEnabled,
+          minimum_notification_severity: minSeverity,
+          notify_price_alerts: notifyPrice,
+          notify_drift_alerts: notifyDrift,
+          notify_system_failures: notifySystemFailures,
+          notify_data_quality: notifyDataQuality,
+          notify_automation_events: notifyAutomationEvents,
+        }),
+      });
+      setEmailEnabled(saved.email_notifications_enabled);
+      setEmailConfigured(saved.email_delivery_available);
+      setNotifPrefMsg(saved.warning || "Notification preferences saved.");
+    } catch (err) {
+      setNotifPrefMsg(`Failed to save notification preferences: ${(err as Error).message}`);
+    }
+  };
 
   const cityLocalities = useMemo(() => {
     if (!geo?.localities || !cityId) return [];
@@ -330,6 +388,78 @@ export const SettingsModule: React.FC<{
       </div>
 
       {/* Saved Searches & Watchlist */}
+      {user && (
+        <div className="bg-navy-900 border border-slate-800 rounded-lg p-4 space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+              <Bell className="w-4 h-4 text-amber-400" /> Event Notification Channels &amp; Preferences
+            </div>
+            <Badge
+              label={emailConfigured ? "EMAIL CONFIGURED" : "EMAIL NOT CONFIGURED"}
+              tone={emailConfigured ? "emerald" : "slate"}
+            />
+          </div>
+          {!emailConfigured && (
+            <div className="p-2.5 rounded bg-slate-900/70 border border-slate-700 text-slate-300 flex items-center gap-2">
+              <MailX className="w-4 h-4 text-slate-400 shrink-0" />
+              <span>
+                Email delivery is currently <strong>disabled / not configured</strong> on the server. Notifications
+                are persisted in-app in the Notification Centre and are never reported as emailed.
+              </span>
+            </div>
+          )}
+          <form onSubmit={handleSaveNotificationPrefs} className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div>
+                <label htmlFor="notif-min-sev" className="block text-slate-400 mb-1">Minimum Severity</label>
+                <select
+                  id="notif-min-sev"
+                  value={minSeverity}
+                  onChange={(e) => setMinSeverity(e.target.value as "info" | "warning" | "critical")}
+                  className="w-full bg-navy-950 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100"
+                >
+                  <option value="info">Info &amp; Above</option>
+                  <option value="warning">Warning &amp; Critical</option>
+                  <option value="critical">Critical Only</option>
+                </select>
+              </div>
+              <label className="flex items-center gap-2 text-slate-300 cursor-pointer pt-4">
+                <input type="checkbox" checked={inAppEnabled} onChange={(e) => setInAppEnabled(e.target.checked)} className="accent-teal-500" />
+                In-App Notifications
+              </label>
+              <label className="flex items-center gap-2 text-slate-300 cursor-pointer pt-4">
+                <input
+                  type="checkbox"
+                  checked={emailEnabled}
+                  disabled={!emailConfigured}
+                  onChange={(e) => setEmailEnabled(e.target.checked)}
+                  className="accent-teal-500 disabled:opacity-40"
+                />
+                Email Delivery {emailConfigured ? "(SMTP)" : "(Disabled)"}
+              </label>
+              <label className="flex items-center gap-2 text-slate-300 cursor-pointer pt-4">
+                <input type="checkbox" checked={notifySystemFailures} onChange={(e) => setNotifySystemFailures(e.target.checked)} className="accent-teal-500" />
+                Critical System Failures
+              </label>
+            </div>
+            <div className="flex flex-wrap gap-4">
+              <label className="flex items-center gap-2 text-slate-300 cursor-pointer">
+                <input type="checkbox" checked={notifyDataQuality} onChange={(e) => setNotifyDataQuality(e.target.checked)} className="accent-teal-500" />
+                Data Quality &amp; Source Outages
+              </label>
+              <label className="flex items-center gap-2 text-slate-300 cursor-pointer">
+                <input type="checkbox" checked={notifyAutomationEvents} onChange={(e) => setNotifyAutomationEvents(e.target.checked)} className="accent-teal-500" />
+                Automation Failure &amp; Recovery Events
+              </label>
+            </div>
+            {notifPrefMsg && <div role="status" className="text-teal-300">{notifPrefMsg}</div>}
+            <button type="submit" className="px-4 py-1.5 rounded bg-navy-800 border border-slate-700 hover:border-teal-500/50 text-slate-100 font-medium">
+              Save Notification Preferences
+            </button>
+          </form>
+        </div>
+      )}
+
       {user && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
           <div className="bg-navy-900 border border-slate-800 rounded-lg p-4 space-y-3">

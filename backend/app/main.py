@@ -19,6 +19,7 @@ from backend.app.api.v1.routes import (
     localities,
     market,
     news_infra,
+    notifications,
     property as property_route,
     simulation,
     surveillance,
@@ -48,6 +49,12 @@ async def lifespan(app: FastAPI):
 
     try:
         automation_engine.start(session_factory=SessionLocal)
+        from backend.app.automation.events import event_processor
+        from backend.app.automation.orchestrator import workflow_orchestrator
+
+        with SessionLocal() as init_db:
+            event_processor.ensure_default_rules(init_db)
+            workflow_orchestrator.ensure_default_workflows(init_db)
     except Exception:
         logger.exception("Automation engine failed to initialize during startup (API remains available)")
 
@@ -158,6 +165,7 @@ app.include_router(localities.router, prefix=api_prefix)
 app.include_router(surveillance.router, prefix=api_prefix)
 app.include_router(news_infra.router, prefix=api_prefix)
 app.include_router(alerts.router, prefix=api_prefix)
+app.include_router(notifications.router, prefix=api_prefix)
 app.include_router(agent.router, prefix=api_prefix)
 app.include_router(system.router, prefix=api_prefix)
 app.include_router(automation.router, prefix=api_prefix)

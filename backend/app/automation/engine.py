@@ -38,7 +38,12 @@ from sqlalchemy.orm import Session, sessionmaker
 from backend.app.automation.workflows import DEFAULT_AUTOMATION_JOBS, WORKFLOW_REGISTRY
 from backend.app.core.config import get_settings
 from backend.app.core.logging import logger, redact_secrets
-from backend.app.db.models import AutomationExecution, AutomationJob
+from backend.app.db.models import (
+    AutomationEvent,
+    AutomationExecution,
+    AutomationJob,
+    AutomationWorkflowRun,
+)
 
 
 class AlreadyRunningError(RuntimeError):
@@ -370,6 +375,36 @@ class AutomationEngine:
             summary["interrupted_recovery"] = True
             ex.execution_summary_json = summary
 
+        # Recover stale RUNNING workflow pipeline runs and PROCESSING events
+        stale_wfs = (
+            db.query(AutomationWorkflowRun)
+            .filter(AutomationWorkflowRun.status == "RUNNING")
+            .all()
+        )
+        for wf_run in stale_wfs:
+            wf_run.status = "FAILED"
+            wf_run.completed_at = now
+            if wf_run.started_at:
+                started = _ensure_utc(wf_run.started_at)
+                wf_run.duration_ms = round(max(0.0, (now - started).total_seconds() * 1000.0), 2)
+            wf_run.error_message = "Workflow run interrupted by server shutdown or restart (recovered on startup)."
+
+        stale_events = (
+            db.query(AutomationEvent)
+            .filter(AutomationEvent.processing_status == "PROCESSING")
+            .all()
+        )
+        for ev in stale_events:
+            ev.retry_count = int(ev.retry_count or 0) + 1
+            if ev.retry_count >= int(ev.max_retries or 3):
+                ev.processing_status = "FAILED"
+                ev.processed_at = now
+                ev.error_details = "Event interrupted during processing on shutdown/restart and exhausted retries."
+            else:
+                ev.processing_status = "PENDING"
+                ev.next_retry_at = now
+                ev.error_details = "Event recovered back to PENDING after shutdown/restart interruption."
+
         for spec in DEFAULT_AUTOMATION_JOBS:
             existing = db.query(AutomationJob).filter(AutomationJob.job_key == spec["job_key"]).first()
             if existing is None:
@@ -437,13 +472,36 @@ class AutomationEngine:
             self._last_sync_at = _utcnow()
 
     def _sync_tick(self) -> None:
-        if self._shutdown_event.is_set() or not self._session_factory:
+        if not self._started or self._shutdown_event.is_set() or not self._session_factory:
             return
         try:
             with self._session_factory() as db:
                 self.sync_scheduler_jobs(db)
         except Exception as exc:
             logger.warning(f"AutomationEngine background sync tick error: {sanitize_secret_text(str(exc))}")
+
+    def _event_tick(self) -> None:
+        if not self._started or self._shutdown_event.is_set() or not self._session_factory:
+            return
+        try:
+            from backend.app.automation.events import event_processor
+            from backend.app.automation.orchestrator import workflow_orchestrator
+
+            with self._session_factory() as db:
+                def _run_wf_from_event(session: Session, wf_key: str, corr_id: str, evt_id: int, loop_depth: int):
+                    run = workflow_orchestrator.run_workflow_by_key(
+                        db=session,
+                        workflow_key=wf_key,
+                        trigger_type="event",
+                        correlation_id=corr_id,
+                        trigger_event_id=evt_id,
+                        loop_depth=loop_depth,
+                    )
+                    return {"id": run.id, "status": run.status}
+
+                event_processor.process_pending_events(db, limit=15, workflow_runner=_run_wf_from_event)
+        except Exception as exc:
+            logger.warning(f"AutomationEngine background event tick error: {sanitize_secret_text(str(exc))}")
 
     def start(
         self,
@@ -535,6 +593,15 @@ class AutomationEngine:
                 max_instances=1,
                 coalesce=True,
             )
+            self._scheduler.add_job(
+                self._event_tick,
+                trigger=IntervalTrigger(seconds=5, timezone=timezone.utc),
+                id="_internal_event_processor",
+                name="Internal Event Outbox Processor",
+                replace_existing=True,
+                max_instances=1,
+                coalesce=True,
+            )
             self._started = True
             self._scheduler_state = "active"
             self._status_message = (
@@ -607,10 +674,11 @@ class AutomationEngine:
             except Exception as exc:
                 logger.warning(f"Shutdown RUNNING cleanup warning: {sanitize_secret_text(str(exc))}")
 
+        self._shutdown_event.clear()
         logger.info("AutomationEngine stopped cleanly")
 
     def _scheduled_tick(self, job_id: int) -> None:
-        if self._shutdown_event.is_set() or not self._session_factory:
+        if not self._started or self._shutdown_event.is_set() or not self._session_factory:
             return
         with self._session_factory() as db:
             try:
@@ -725,6 +793,173 @@ class AutomationEngine:
                     return _apply(recovery_db)
             raise
 
+    def _emit_post_execution_events(
+        self,
+        db: Session,
+        job_key: str,
+        job_name: str,
+        prior_status: Optional[str],
+        execution: AutomationExecution,
+        correlation_id: Optional[str],
+    ) -> None:
+        """
+        Emits condition-backed automation events into the transactional outbox after a standalone
+        job finishes. Uses per-execution/hourly deterministic idempotency keys and never fabricates
+        events without observed DB/workflow evidence.
+        """
+        from backend.app.automation.events import event_processor
+
+        summary = execution.execution_summary_json or {}
+        hour_bucket = _utcnow().strftime("%Y%m%d%H")
+        corr = correlation_id or execution.correlation_id or f"job_{job_key}_{execution.id}"
+
+        def _emit(evt_type: str, idem_suffix: str, extra: Dict[str, Any]) -> None:
+            event_processor.enqueue_event(
+                db,
+                event_type=evt_type,
+                event_source=f"automation:{job_key}",
+                correlation_id=corr,
+                source_execution_id=execution.id,
+                idempotency_key=f"{evt_type}:{job_key}:{idem_suffix}",
+                payload={
+                    "job_key": job_key,
+                    "job_name": job_name,
+                    "execution_id": execution.id,
+                    "execution_status": execution.execution_status,
+                    "outcome_status": summary.get("outcome_status") or execution.execution_status,
+                    "warnings": summary.get("warnings") or [],
+                    **extra,
+                },
+            )
+
+        if execution.execution_status == "FAILED":
+            _emit(
+                "AUTOMATION_JOB_FAILED",
+                f"exec:{execution.id}",
+                {
+                    "scope_key": job_key,
+                    "error": execution.error_message or "Workflow execution failed.",
+                    "summary": f"Job '{job_name}' failed on attempt {execution.attempt_number}.",
+                },
+            )
+            if job_key == "automated_system_health_check":
+                _emit(
+                    "SYSTEM_HEALTH_DEGRADED",
+                    f"exec:{execution.id}",
+                    {
+                        "scope_key": "system_health",
+                        "error": execution.error_message or "System health check failed.",
+                    },
+                )
+            return
+
+        if execution.execution_status != "SUCCESS":
+            return
+
+        if prior_status == "FAILED":
+            _emit(
+                "AUTOMATION_JOB_RECOVERED",
+                f"exec:{execution.id}",
+                {
+                    "scope_key": job_key,
+                    "summary": f"Job '{job_name}' recovered to SUCCESS.",
+                },
+            )
+            if job_key == "automated_system_health_check":
+                _emit(
+                    "SYSTEM_HEALTH_RECOVERED",
+                    f"exec:{execution.id}",
+                    {
+                        "scope_key": "system_health",
+                        "summary": "System health check recovered to healthy.",
+                    },
+                )
+
+        if job_key == "data_source_health_check":
+            if summary.get("outcome_status") == "UNAVAILABLE_EXTERNAL_SOURCE":
+                _emit(
+                    "DATA_SOURCE_UNAVAILABLE",
+                    f"hour:{hour_bucket}",
+                    {
+                        "scope_key": "external_sources",
+                        "verified_live_sources": summary.get("verified_live_sources", 0),
+                        "stale_or_unavailable_count": summary.get("stale_or_unavailable_count", 0),
+                        "summary": "No verified live external real-estate feeds currently connected.",
+                    },
+                )
+            elif int(summary.get("verified_live_sources", 0) or 0) > 0:
+                prev = (
+                    db.query(AutomationExecution)
+                    .filter(
+                        AutomationExecution.job_id == execution.job_id,
+                        AutomationExecution.id < execution.id,
+                        AutomationExecution.execution_status == "SUCCESS",
+                    )
+                    .order_by(desc(AutomationExecution.id))
+                    .first()
+                )
+                if prev and int((prev.execution_summary_json or {}).get("verified_live_sources", 0) or 0) == 0:
+                    _emit(
+                        "DATA_SOURCE_RECOVERED",
+                        f"exec:{execution.id}",
+                        {
+                            "scope_key": "external_sources",
+                            "verified_live_sources": summary.get("verified_live_sources"),
+                            "summary": "Verified live external data source connectivity restored.",
+                        },
+                    )
+        elif job_key == "data_quality_monitoring":
+            failing = int(summary.get("failing_checks_count", 0) or 0)
+            q_rows = int(summary.get("quarantined_table_records", 0) or 0)
+            if failing > 0 or q_rows > 0:
+                _emit(
+                    "DATA_QUALITY_DEGRADED",
+                    f"hour:{hour_bucket}",
+                    {
+                        "scope_key": "data_quality",
+                        "failing_checks_count": failing,
+                        "quarantined_table_records": q_rows,
+                        "is_synthetic_demo": int(summary.get("real_listings", 0) or 0) == 0,
+                        "summary": f"Data quality check reported {failing} failing rule(s) and {q_rows} quarantined row(s).",
+                    },
+                )
+        elif job_key == "model_reliability_monitoring":
+            ov = summary.get("overall_status")
+            if ov == "critical":
+                _emit(
+                    "MODEL_DRIFT_CRITICAL",
+                    f"hour:{hour_bucket}",
+                    {
+                        "scope_key": "model_drift",
+                        "alerts_created": summary.get("alerts_created", 0),
+                        "summary": "Critical model drift detected; manual scorecard inspection required.",
+                    },
+                )
+            elif ov == "warning":
+                _emit(
+                    "MODEL_DRIFT_WARNING",
+                    f"hour:{hour_bucket}",
+                    {
+                        "scope_key": "model_drift",
+                        "alerts_created": summary.get("alerts_created", 0),
+                        "summary": "Model drift warning detected; review Model Reliability Scorecard.",
+                    },
+                )
+        elif job_key == "market_surveillance":
+            if int(summary.get("stored_count", 0) or 0) > 0:
+                _emit(
+                    "MARKET_ANOMALY_DETECTED",
+                    f"hour:{hour_bucket}",
+                    {
+                        "scope_key": "market_surveillance",
+                        "stored_count": summary.get("stored_count", 0),
+                        "verified_anomaly_records": summary.get("verified_anomaly_records", 0),
+                        "synthetic_anomaly_records": summary.get("synthetic_anomaly_records", 0),
+                        "is_synthetic_demo": int(summary.get("verified_anomaly_records", 0) or 0) == 0,
+                        "summary": f"Market surveillance stored {summary.get('stored_count', 0)} anomaly signal(s).",
+                    },
+                )
+
     def execute_job(
         self,
         db: Session,
@@ -735,13 +970,19 @@ class AutomationEngine:
         retry_backoff_seconds: float = 0.05,
         timeout_override_seconds: Optional[float] = None,
         isolate_attempt_session: Optional[bool] = None,
+        correlation_id: Optional[str] = None,
+        parent_workflow_run_id: Optional[int] = None,
+        trigger_event_id: Optional[int] = None,
+        emit_events: bool = True,
     ) -> AutomationExecution:
         job = db.query(AutomationJob).filter(AutomationJob.id == job_id).first()
         if not job:
             raise ValueError(f"AutomationJob id={job_id} not found.")
 
         job_key = job.job_key
+        job_name = job.job_name
         job_type = job.job_type
+        prior_status = job.last_execution_status
         is_enabled = bool(job.is_enabled)
         max_retries = int(job.max_retries or 0)
         timeout_sec = float(timeout_override_seconds if timeout_override_seconds is not None else max(1, int(job.timeout_seconds or 120)))
@@ -778,6 +1019,9 @@ class AutomationEngine:
                 triggered_by_user_id=user_id,
                 execution_status="RUNNING",
                 trigger_type=trigger_type,
+                correlation_id=correlation_id,
+                parent_workflow_run_id=parent_workflow_run_id,
+                trigger_event_id=trigger_event_id,
                 attempt_number=1,
                 started_at=started_at,
                 execution_summary_json={},
@@ -904,6 +1148,19 @@ class AutomationEngine:
                 attempt_errors=attempt_errors,
                 summary_payload=summary_payload,
             )
+
+            if emit_events:
+                try:
+                    self._emit_post_execution_events(
+                        db=db,
+                        job_key=job_key,
+                        job_name=job_name,
+                        prior_status=prior_status,
+                        execution=final_exec,
+                        correlation_id=correlation_id,
+                    )
+                except Exception as evt_exc:
+                    logger.warning(f"Post-execution event emission skipped: {sanitize_secret_text(str(evt_exc))}")
 
             logger.info(
                 f"Automation job '{job_key}' finished: {final_exec.execution_status} ({final_exec.duration_ms}ms)",

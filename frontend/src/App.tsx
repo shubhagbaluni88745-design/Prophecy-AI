@@ -99,6 +99,7 @@ export function App() {
   const [compareIds, setCompareIds] = useState<number[]>([]);
   const [navScope, setNavScope] = useState<NavigateScope>(initialUrlState.scope);
   const [preferences, setPreferences] = useState<UserPreferences | null>(null);
+  const [unreadNotifications, setUnreadNotifications] = useState<number>(0);
 
   const handleToggleCompare = (locId: number) => {
     setCompareIds((prev) => {
@@ -146,6 +147,16 @@ export function App() {
   useEffect(() => {
     refreshPreferences();
   }, [refreshPreferences]);
+
+  useEffect(() => {
+    if (!user) {
+      setUnreadNotifications(0);
+      return;
+    }
+    apiFetch<{ unread_count: number }>("/notifications/unread-count")
+      .then((res) => setUnreadNotifications(res.unread_count || 0))
+      .catch(() => {});
+  }, [user?.id, active]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -454,6 +465,17 @@ export function App() {
           </div>
 
           <div className="flex items-center gap-2.5">
+            {user && (
+              <button
+                type="button"
+                onClick={() => setActive("alerts")}
+                aria-label="Open Notification Centre"
+                className="px-2 py-1 rounded bg-navy-800 border border-slate-700 hover:border-amber-500/50 text-xs text-slate-200 inline-flex items-center gap-1.5"
+              >
+                <Bell className={`w-3.5 h-3.5 ${unreadNotifications > 0 ? "text-amber-400" : "text-slate-400"}`} />
+                <span className="tabular-nums">{unreadNotifications}</span>
+              </button>
+            )}
             <Badge label="SYNTHETIC DEMO MODE" tone="amber" />
             {user ? (
               <div className="flex items-center gap-2">

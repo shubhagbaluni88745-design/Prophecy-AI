@@ -34,13 +34,17 @@ def test_phase9_alembic_upgrade_downgrade_on_fresh_database():
         rev = conn.execute("SELECT version_num FROM alembic_version").fetchone()[0]
         conn.close()
 
-        assert rev == "c3d4e5f6a7b8"
+        assert rev == "d4e5f6a7b8c9"
         for expected in (
             "districts",
             "rental_observations",
             "quarantined_records",
             "automation_jobs",
             "automation_executions",
+            "automation_events",
+            "automation_event_rules",
+            "automation_workflows",
+            "automation_workflow_runs",
             "market_scenarios",
             "user_preferences",
             "watchlist_localities",
