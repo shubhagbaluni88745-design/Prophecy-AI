@@ -25,7 +25,7 @@ import {
   Sparkles,
   Wrench,
 } from "lucide-react";
-import { apiFetch } from "../api/client";
+import { apiFetch, apiFetchBlob } from "../api/client";
 import { Badge } from "../components/Badge";
 import { AuthUser, GeoHierarchy, SavedReportSummary } from "../types/api";
 
@@ -430,15 +430,9 @@ export const AIAssistantModule: React.FC<{
     setPdfLoading(true);
     setReportError(null);
     try {
-      const token = localStorage.getItem("prophecy_token");
-      const headers: Record<string, string> = {};
-      if (token) headers["Authorization"] = `Bearer ${token}`;
-      const resp = await fetch(`/api/v1/workspace/reports/${recordId}/export-pdf`, {
+      const blob = await apiFetchBlob(`/workspace/reports/${recordId}/export-pdf`, {
         method: "POST",
-        headers,
       });
-      if (!resp.ok) throw new Error(`PDF download failed (HTTP ${resp.status})`);
-      const blob = await resp.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -463,20 +457,10 @@ export const AIAssistantModule: React.FC<{
     setPdfLoading(true);
     setReportError(null);
     try {
-      const token = localStorage.getItem("prophecy_token");
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      if (token) headers["Authorization"] = `Bearer ${token}`;
-
-      const resp = await fetch("/api/v1/agent/reports/export-pdf", {
+      const blob = await apiFetchBlob("/agent/reports/export-pdf", {
         method: "POST",
-        headers,
         body: JSON.stringify(buildReportPayload()),
       });
-      if (!resp.ok) {
-        const errBody = await resp.json().catch(() => ({}));
-        throw new Error(errBody.detail || `PDF export failed (HTTP ${resp.status}). Sign in first if required.`);
-      }
-      const blob = await resp.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;

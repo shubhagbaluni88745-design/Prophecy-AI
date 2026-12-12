@@ -21,7 +21,7 @@ import {
   Sliders,
   Trash2,
 } from "lucide-react";
-import { apiFetch, formatINR, formatPSF } from "../api/client";
+import { apiFetch, apiFetchBlob, formatINR, formatPSF } from "../api/client";
 import { Badge, OriginBadge } from "../components/Badge";
 import { LeafletMap, ScenarioMapPoint } from "../components/LeafletMap";
 import type { AuthUser, GeoHierarchy } from "../types/api";
@@ -428,12 +428,8 @@ export const MarketSimulationModule: React.FC<{
     setPdfExporting(true);
     setSaveMsg(null);
     try {
-      const token = localStorage.getItem("prophecy_token");
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      if (token) headers["Authorization"] = `Bearer ${token}`;
-      const resp = await fetch("/api/v1/agent/reports/export-pdf", {
+      const blob = await apiFetchBlob("/agent/reports/export-pdf", {
         method: "POST",
-        headers,
         body: JSON.stringify({
           report_type: "market_scenario",
           city_id: Number(cityId),
@@ -442,11 +438,6 @@ export const MarketSimulationModule: React.FC<{
           scenario_assumptions: buildAssumptionsPayload(),
         }),
       });
-      if (!resp.ok) {
-        const errBody = await resp.json().catch(() => ({}));
-        throw new Error(errBody.detail || `PDF export failed (HTTP ${resp.status}). Sign in required.`);
-      }
-      const blob = await resp.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;

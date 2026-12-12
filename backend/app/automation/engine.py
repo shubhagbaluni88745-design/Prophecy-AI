@@ -206,13 +206,18 @@ class SchedulerOwnershipLock:
                         text("SELECT pg_try_advisory_lock(:lock_id)"),
                         {"lock_id": self._advisory_key},
                     ).scalar()
+                    # Commit immediately so the connection does not remain `idle in transaction`
+                    # while keeping the session-level advisory lock held on pg_conn.
+                    pg_conn.commit()
                     if not got_lock:
                         pg_conn.close()
                         self._unlock_file(fh)
                         return False, self.read_owner_metadata()
                     self._pg_conn = pg_conn
             except Exception as exc:
-                logger.warning(f"PostgreSQL advisory lock check skipped/failed: {sanitize_secret_text(str(exc))}")
+                logger.error(f"PostgreSQL advisory lock verification failed; refusing duplicate scheduler start: {sanitize_secret_text(str(exc))}")
+                self._unlock_file(fh)
+                return False, {"error": "postgresql_advisory_lock_failed"}
 
         self._fh = fh
         self.acquired = True
@@ -253,6 +258,7 @@ class SchedulerOwnershipLock:
                     text("SELECT pg_advisory_unlock(:lock_id)"),
                     {"lock_id": self._advisory_key},
                 )
+                self._pg_conn.commit()
             except Exception:
                 pass
             try:
@@ -522,6 +528,11 @@ class AutomationEngine:
 
         with session_factory() as db:
             self.ensure_default_jobs(db)
+            from backend.app.automation.events import event_processor
+            from backend.app.automation.orchestrator import workflow_orchestrator
+
+            event_processor.ensure_default_rules(db)
+            workflow_orchestrator.ensure_default_workflows(db)
 
         configured_mode = (scheduler_role or settings.AUTOMATION_SCHEDULER_MODE or "in_process").strip().lower()
         should_schedule = force_enable_scheduler if force_enable_scheduler is not None else settings.ENABLE_SCHEDULER

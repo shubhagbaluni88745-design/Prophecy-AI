@@ -23,10 +23,12 @@ COPY ml_engine ./ml_engine
 COPY ai_agent ./ai_agent
 COPY monitoring ./monitoring
 COPY scripts ./scripts
+COPY data/national ./data/national
+COPY alembic.ini ./alembic.ini
 
 RUN mkdir -p /app/data/raw /app/data/processed /app/models/artifacts /app/mlruns /app/backups \
     && chown -R appuser:appgroup /app
 
 USER appuser
 
-CMD ["python", "-m", "monitoring.worker"]
+CMD ["python", "-m", "backend.app.automation.scheduler"]

@@ -17,12 +17,14 @@ export function setStoredAuth(token: string | null, user: unknown | null): void 
   }
 }
 
-export async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
+async function authorizedRequest(path: string, options: RequestInit = {}): Promise<Response> {
   const token = getStoredToken();
   const headers: Record<string, string> = {
-    "Content-Type": "application/json",
     ...(options.headers as Record<string, string> | undefined),
   };
+  if (options.body !== undefined && !headers["Content-Type"]) {
+    headers["Content-Type"] = "application/json";
+  }
   if (token) {
     headers["Authorization"] = `Bearer ${token}`;
   }
@@ -40,7 +42,23 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
     }
     throw new Error(detail);
   }
+  return resp;
+}
+
+export async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const resp = await authorizedRequest(path, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...(options.headers as Record<string, string> | undefined),
+    },
+  });
   return resp.json() as Promise<T>;
+}
+
+export async function apiFetchBlob(path: string, options: RequestInit = {}): Promise<Blob> {
+  const resp = await authorizedRequest(path, options);
+  return resp.blob();
 }
 
 export function formatINR(value: number | null | undefined): string {

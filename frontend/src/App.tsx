@@ -117,8 +117,8 @@ export function App() {
     }
   });
   const [showAuthModal, setShowAuthModal] = useState(false);
-  const [email, setEmail] = useState("analyst@prophecy.ai");
-  const [password, setPassword] = useState("ProphecyAnalyst!2026");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [authError, setAuthError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -226,6 +226,8 @@ export function App() {
       });
       setStoredAuth(res.access_token, res.user);
       setUser(res.user);
+      setEmail("");
+      setPassword("");
       setShowAuthModal(false);
     } catch (err) {
       setAuthError((err as Error).message);
@@ -236,6 +238,8 @@ export function App() {
     setStoredAuth(null, null);
     setUser(null);
     setPreferences(null);
+    setEmail("");
+    setPassword("");
   };
 
   const hasExplicitGeo = navScope.stateId != null || "cityId" in navScope;
@@ -564,28 +568,22 @@ export function App() {
                 required
               />
             </div>
-            <div className="flex gap-1.5 flex-wrap">
-              <button
-                type="button"
-                onClick={() => {
-                  setEmail("analyst@prophecy.ai");
-                  setPassword("ProphecyAnalyst!2026");
-                }}
-                className="px-2 py-1 rounded bg-navy-800 text-[11px] text-teal-300"
-              >
-                Use Demo Analyst
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setEmail("admin@prophecy.ai");
-                  setPassword("ProphecyAdmin!2026");
-                }}
-                className="px-2 py-1 rounded bg-navy-800 text-[11px] text-sky-300"
-              >
-                Use Demo Admin
-              </button>
-            </div>
+            {import.meta.env.DEV &&
+              import.meta.env.VITE_DEV_DEMO_EMAIL &&
+              import.meta.env.VITE_DEV_DEMO_PASSWORD && (
+                <div className="flex gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmail(String(import.meta.env.VITE_DEV_DEMO_EMAIL));
+                      setPassword(String(import.meta.env.VITE_DEV_DEMO_PASSWORD));
+                    }}
+                    className="px-2 py-1 rounded bg-navy-800 text-[11px] text-teal-300"
+                  >
+                    Fill Dev Account
+                  </button>
+                </div>
+              )}
             {authError && <div role="alert" className="text-rose-300">{authError}</div>}
             <button type="submit" className="w-full py-2 rounded bg-teal-600 hover:bg-teal-500 text-white font-medium">
               Authenticate
