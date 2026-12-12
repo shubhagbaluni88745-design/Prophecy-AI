@@ -41,6 +41,7 @@ const AIAssistantModule = lazy(() => import("./modules/AIAssistantModule").then(
 const AlertsModule = lazy(() => import("./modules/AlertsModule").then((m) => ({ default: m.AlertsModule })));
 const DataReliabilityModule = lazy(() => import("./modules/DataReliabilityModule").then((m) => ({ default: m.DataReliabilityModule })));
 const ModelPerformanceModule = lazy(() => import("./modules/ModelPerformanceModule").then((m) => ({ default: m.ModelPerformanceModule })));
+const AutomationModule = lazy(() => import("./modules/AutomationModule").then((m) => ({ default: m.AutomationModule })));
 const SettingsModule = lazy(() => import("./modules/SettingsModule").then((m) => ({ default: m.SettingsModule })));
 
 const NAV_ITEMS: Array<{ id: NavModule; label: string; icon: React.ReactNode }> = [
@@ -58,6 +59,7 @@ const NAV_ITEMS: Array<{ id: NavModule; label: string; icon: React.ReactNode }> 
   { id: "alerts", label: "Alerts & Notifications", icon: <Bell className="w-4 h-4" /> },
   { id: "data_reliability", label: "Data Reliability", icon: <Database className="w-4 h-4" /> },
   { id: "model_performance", label: "Model Performance", icon: <LineChart className="w-4 h-4" /> },
+  { id: "automation", label: "Automation", icon: <Activity className="w-4 h-4" /> },
   { id: "settings", label: "Settings", icon: <Settings className="w-4 h-4" /> },
 ];
 
@@ -335,6 +337,8 @@ export function App() {
         return <DataReliabilityModule user={user} />;
       case "model_performance":
         return <ModelPerformanceModule user={user} geo={geo} />;
+      case "automation":
+        return <AutomationModule user={user} />;
       case "settings":
         return (
           <SettingsModule

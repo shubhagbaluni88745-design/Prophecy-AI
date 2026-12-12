@@ -688,3 +688,62 @@ class GeneratedReportRecord(Base):
     request_params_json: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict)
     payload_json: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+
+class AutomationJob(Base):
+    __tablename__ = "automation_jobs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    job_key: Mapped[str] = mapped_column(String(80), unique=True, nullable=False, index=True)
+    job_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    job_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    description: Mapped[str] = mapped_column(Text, default="")
+    is_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1", index=True)
+    schedule_type: Mapped[str] = mapped_column(String(24), default="interval", server_default="interval")
+    schedule_config_json: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict)
+    max_retries: Mapped[int] = mapped_column(Integer, default=2, server_default="2")
+    timeout_seconds: Mapped[int] = mapped_column(Integer, default=120, server_default="120")
+    last_execution_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    last_execution_status: Mapped[Optional[str]] = mapped_column(String(24), nullable=True, index=True)
+    last_execution_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_success_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    next_execution_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    executions: Mapped[List["AutomationExecution"]] = relationship(
+        back_populates="job",
+        cascade="all, delete-orphan",
+    )
+
+
+class AutomationExecution(Base):
+    __tablename__ = "automation_executions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    job_id: Mapped[int] = mapped_column(
+        ForeignKey("automation_jobs.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    triggered_by_user_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    execution_status: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    trigger_type: Mapped[str] = mapped_column(String(24), nullable=False, default="scheduled")
+    attempt_number: Mapped[int] = mapped_column(Integer, default=1)
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    duration_ms: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    execution_summary_json: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    job: Mapped["AutomationJob"] = relationship(back_populates="executions")
+
+    __table_args__ = (
+        Index("ix_automation_exec_job_started", "job_id", "started_at"),
+    )

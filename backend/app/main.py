@@ -14,6 +14,7 @@ from backend.app.api.v1.routes import (
     agent,
     alerts,
     auth,
+    automation,
     investment,
     localities,
     market,
@@ -24,6 +25,7 @@ from backend.app.api.v1.routes import (
     system,
     workspace,
 )
+from backend.app.automation.engine import automation_engine
 from backend.app.core.config import get_settings, validate_runtime_security
 from backend.app.core.logging import logger
 from backend.app.core.rate_limit import limiter
@@ -44,8 +46,14 @@ async def lifespan(app: FastAPI):
     if settings.APP_ENV.strip().lower() in {"development", "test", "testing"}:
         Base.metadata.create_all(bind=engine)
 
+    try:
+        automation_engine.start(session_factory=SessionLocal)
+    except Exception:
+        logger.exception("Automation engine failed to initialize during startup (API remains available)")
+
     logger.info("PROPHECY AI API started", extra={"extra_data": {"env": settings.APP_ENV, "docs": settings.docs_enabled}})
     yield
+    automation_engine.shutdown()
     logger.info("PROPHECY AI API shutting down")
 
 
@@ -152,3 +160,4 @@ app.include_router(news_infra.router, prefix=api_prefix)
 app.include_router(alerts.router, prefix=api_prefix)
 app.include_router(agent.router, prefix=api_prefix)
 app.include_router(system.router, prefix=api_prefix)
+app.include_router(automation.router, prefix=api_prefix)

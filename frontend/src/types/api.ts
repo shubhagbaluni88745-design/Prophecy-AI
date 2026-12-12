@@ -13,6 +13,7 @@ export type NavModule =
   | "alerts"
   | "data_reliability"
   | "model_performance"
+  | "automation"
   | "settings";
 
 export interface AuthUser {
