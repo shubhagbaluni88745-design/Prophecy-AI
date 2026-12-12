@@ -63,6 +63,10 @@ class Settings(BaseSettings):
 
     # Worker / Automation
     ENABLE_SCHEDULER: bool = True
+    AUTOMATION_SCHEDULER_MODE: str = "in_process"  # "in_process" | "dedicated" | "disabled"
+    AUTOMATION_SCHEDULER_LOCK_DIR: Optional[str] = None
+    AUTOMATION_HISTORY_RETENTION_DAYS: int = 30
+    AUTOMATION_HISTORY_MAX_ROWS_PER_JOB: int = 500
     INGESTION_INTERVAL_MINUTES: int = 360
     ANOMALY_SCAN_INTERVAL_MINUTES: int = 120
     FRESHNESS_CHECK_INTERVAL_MINUTES: int = 60
@@ -117,6 +121,15 @@ def validate_runtime_security(settings: Settings) -> List[str]:
             )
         if settings.ALLOW_SYNTHETIC_DEMO_DATA:
             warnings.append("ALLOW_SYNTHETIC_DEMO_DATA is true in production/staging; demo datasets remain labeled.")
+        multi_worker_env = any(
+            (os_val := __import__("os").environ.get(v)) and os_val.strip().isdigit() and int(os_val.strip()) > 1
+            for v in ("WEB_CONCURRENCY", "UVICORN_WORKERS")
+        )
+        if settings.ENABLE_SCHEDULER and settings.AUTOMATION_SCHEDULER_MODE.strip().lower() == "in_process" and multi_worker_env:
+            warnings.append(
+                "AUTOMATION_SCHEDULER_MODE=in_process with multiple workers risks duplicate APScheduler execution; "
+                "use AUTOMATION_SCHEDULER_MODE=dedicated with `python -m backend.app.automation.scheduler`."
+            )
     else:
         if is_weak_secret:
             warnings.append("Using development SECRET_KEY; replace before deploying to staging or production.")

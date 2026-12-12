@@ -128,29 +128,9 @@ def job_anomaly_and_drift():
 
 
 def main():
-    settings = get_settings()
-    for warning in validate_runtime_security(settings):
-        logger.warning(warning)
-    if not settings.ENABLE_SCHEDULER:
-        logger.info("Worker scheduler disabled via ENABLE_SCHEDULER=false")
-        return
+    from backend.app.automation.scheduler import run_dedicated_scheduler
 
-    scheduler = BlockingScheduler(timezone="UTC")
-    scheduler.add_job(job_connector_sync, "interval", minutes=settings.INGESTION_INTERVAL_MINUTES, id="connector_sync")
-    scheduler.add_job(job_freshness_and_alerts, "interval", minutes=settings.FRESHNESS_CHECK_INTERVAL_MINUTES, id="freshness_alerts")
-    scheduler.add_job(job_anomaly_and_drift, "interval", minutes=settings.ANOMALY_SCAN_INTERVAL_MINUTES, id="anomaly_drift")
-
-    def _shutdown(signum, frame):
-        logger.info("Shutting down APScheduler worker")
-        scheduler.shutdown(wait=False)
-        sys.exit(0)
-
-    signal.signal(signal.SIGINT, _shutdown)
-    signal.signal(signal.SIGTERM, _shutdown)
-
-    logger.info("PROPHECY AI APScheduler worker started")
-    job_freshness_and_alerts()
-    scheduler.start()
+    sys.exit(run_dedicated_scheduler())
 
 
 if __name__ == "__main__":

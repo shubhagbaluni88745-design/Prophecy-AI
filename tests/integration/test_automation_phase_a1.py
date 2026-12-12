@@ -131,6 +131,10 @@ def test_automation_all_5_workflows_manual_run_history_and_enable_disable(client
 
 
 def test_automation_retry_failure_isolation_overlap_prevention_and_scheduler_lifecycle(client: TestClient):
+    from backend.app.automation.engine import automation_engine
+
+    # Release global app scheduler lock so this isolated engine lifecycle test can acquire ownership cleanly
+    automation_engine.shutdown(wait_seconds=0.5)
     eng = AutomationEngine()
     eng.start(session_factory=SessionLocal, force_enable_scheduler=True)
     try:

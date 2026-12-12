@@ -23,7 +23,7 @@ export interface AutomationJobItem {
   job_type: string;
   description: string;
   is_enabled: boolean;
-  status: "SUCCESS" | "RUNNING" | "FAILED" | "DISABLED" | "PENDING";
+  status: "SUCCESS" | "RUNNING" | "FAILED" | "DISABLED" | "PENDING" | "SKIPPED";
   schedule_type: string;
   schedule_config: { interval_minutes?: number; cron?: string };
   max_retries: number;
@@ -41,7 +41,9 @@ export interface AutomationExecutionItem {
   job_key: string | null;
   job_name: string | null;
   triggered_by_user_id: number | null;
-  execution_status: "SUCCESS" | "RUNNING" | "FAILED" | "PENDING";
+  execution_status: "SUCCESS" | "RUNNING" | "FAILED" | "PENDING" | "SKIPPED";
+  outcome_status?: string | null;
+  warnings?: string[];
   trigger_type: "scheduled" | "manual";
   attempt_number: number;
   started_at: string | null;
@@ -62,9 +64,13 @@ interface JobsResponse {
   };
   scheduler: {
     scheduler_enabled: boolean;
+    scheduler_mode?: string;
+    scheduler_state?: string;
     running: boolean;
+    owns_scheduler_lock?: boolean;
     scheduled_job_count: number;
     currently_running_job_keys: string[];
+    status_message?: string;
   };
   items: AutomationJobItem[];
 }
@@ -80,8 +86,27 @@ function statusTone(status: string): "emerald" | "sky" | "rose" | "amber" | "sla
   if (status === "SUCCESS") return "emerald";
   if (status === "RUNNING") return "sky";
   if (status === "FAILED") return "rose";
-  if (status === "PENDING") return "amber";
+  if (status === "PENDING" || status === "SKIPPED" || status === "SUCCESS_WITH_WARNINGS") return "amber";
+  if (status === "UNAVAILABLE_EXTERNAL_SOURCE" || status === "INSUFFICIENT_DATA") return "amber";
   return "slate";
+}
+
+function schedulerBadgeInfo(scheduler?: JobsResponse["scheduler"]): {
+  label: string;
+  tone: "emerald" | "sky" | "rose" | "amber" | "slate";
+} {
+  if (!scheduler) return { label: "SCHEDULER UNKNOWN", tone: "slate" };
+  if (scheduler.running) return { label: "SCHEDULER ACTIVE", tone: "emerald" };
+  if (!scheduler.scheduler_enabled || scheduler.scheduler_mode === "disabled" || scheduler.scheduler_state === "disabled") {
+    return { label: "SCHEDULER DISABLED", tone: "slate" };
+  }
+  if (scheduler.scheduler_mode === "dedicated" || scheduler.scheduler_state === "delegated_to_dedicated_worker") {
+    return { label: "DEDICATED WORKER", tone: "sky" };
+  }
+  if (scheduler.scheduler_state === "blocked_multi_worker" || scheduler.scheduler_state === "blocked_lock_held") {
+    return { label: "SCHEDULER BLOCKED", tone: "rose" };
+  }
+  return { label: "SCHEDULER PAUSED", tone: "amber" };
 }
 
 function formatSchedule(job: AutomationJobItem): string {
@@ -104,6 +129,7 @@ export const AutomationModule: React.FC<{ user: AuthUser | null }> = ({ user }) 
   const [selectedExec, setSelectedExec] = useState<AutomationExecutionItem | null>(null);
   const [filterJobId, setFilterJobId] = useState<string>("");
   const [filterStatus, setFilterStatus] = useState<string>("");
+  const [filterTrigger, setFilterTrigger] = useState<string>("");
   const [page, setPage] = useState<number>(1);
   const [loading, setLoading] = useState<boolean>(true);
   const [busyJobId, setBusyJobId] = useState<number | null>(null);
@@ -119,6 +145,7 @@ export const AutomationModule: React.FC<{ user: AuthUser | null }> = ({ user }) 
       const execParams = new URLSearchParams({ page: String(page), page_size: "10" });
       if (filterJobId) execParams.set("job_id", filterJobId);
       if (filterStatus) execParams.set("execution_status", filterStatus);
+      if (filterTrigger) execParams.set("trigger_type", filterTrigger);
 
       const [jobsRes, execRes] = await Promise.all([
         apiFetch<JobsResponse>("/automation/jobs"),
@@ -140,7 +167,7 @@ export const AutomationModule: React.FC<{ user: AuthUser | null }> = ({ user }) 
     } finally {
       setLoading(false);
     }
-  }, [page, filterJobId, filterStatus]);
+  }, [page, filterJobId, filterStatus, filterTrigger]);
 
   useEffect(() => {
     if (!user) {
@@ -233,10 +260,10 @@ export const AutomationModule: React.FC<{ user: AuthUser | null }> = ({ user }) 
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Badge
-            label={jobsData?.scheduler?.running ? "SCHEDULER ACTIVE" : "SCHEDULER PAUSED"}
-            tone={jobsData?.scheduler?.running ? "emerald" : "amber"}
-          />
+          {(() => {
+            const sb = schedulerBadgeInfo(jobsData?.scheduler);
+            return <Badge label={sb.label} tone={sb.tone} />;
+          })()}
           <button
             type="button"
             onClick={() => void loadAutomation()}
@@ -248,6 +275,21 @@ export const AutomationModule: React.FC<{ user: AuthUser | null }> = ({ user }) 
           </button>
         </div>
       </div>
+
+      {jobsData?.scheduler && !jobsData.scheduler.running && jobsData.scheduler.status_message && (
+        <div
+          role="note"
+          className={`p-3 rounded-lg border text-xs flex items-center gap-2 ${
+            jobsData.scheduler.scheduler_state === "blocked_multi_worker" ||
+            jobsData.scheduler.scheduler_state === "blocked_lock_held"
+              ? "bg-rose-950/40 border-rose-700/60 text-rose-200"
+              : "bg-slate-900/70 border-slate-700 text-slate-300"
+          }`}
+        >
+          <Clock className="w-4 h-4 shrink-0 text-slate-400" />
+          <span>{jobsData.scheduler.status_message}</span>
+        </div>
+      )}
 
       {!isAdmin && (
         <div className="p-3 rounded-lg bg-amber-950/30 border border-amber-700/40 text-xs text-amber-200 flex items-center gap-2">
@@ -417,8 +459,23 @@ export const AutomationModule: React.FC<{ user: AuthUser | null }> = ({ user }) 
                 <option value="">All Statuses</option>
                 <option value="SUCCESS">SUCCESS</option>
                 <option value="FAILED">FAILED</option>
+                <option value="SKIPPED">SKIPPED</option>
                 <option value="RUNNING">RUNNING</option>
                 <option value="PENDING">PENDING</option>
+              </select>
+
+              <select
+                aria-label="Filter executions by trigger"
+                value={filterTrigger}
+                onChange={(e) => {
+                  setFilterTrigger(e.target.value);
+                  setPage(1);
+                }}
+                className="bg-navy-950 border border-slate-700 rounded px-2 py-1 text-slate-200"
+              >
+                <option value="">All Triggers</option>
+                <option value="scheduled">Scheduled</option>
+                <option value="manual">Manual</option>
               </select>
             </div>
           </div>
@@ -495,11 +552,16 @@ export const AutomationModule: React.FC<{ user: AuthUser | null }> = ({ user }) 
           ) : (
             <div className="space-y-3">
               <div className="p-2.5 rounded bg-navy-950 border border-slate-800 space-y-1">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <span className="font-semibold text-slate-100">
                     Execution #{selectedExec.id} ({selectedExec.job_name})
                   </span>
-                  <Badge label={selectedExec.execution_status} tone={statusTone(selectedExec.execution_status)} />
+                  <div className="flex items-center gap-1.5">
+                    {selectedExec.outcome_status && selectedExec.outcome_status !== selectedExec.execution_status && (
+                      <Badge label={selectedExec.outcome_status} tone={statusTone(selectedExec.outcome_status)} />
+                    )}
+                    <Badge label={selectedExec.execution_status} tone={statusTone(selectedExec.execution_status)} />
+                  </div>
                 </div>
                 <div className="text-[11px] text-slate-400 font-mono">
                   Trigger: {selectedExec.trigger_type} • Attempt #{selectedExec.attempt_number} • Duration:{" "}
@@ -509,6 +571,17 @@ export const AutomationModule: React.FC<{ user: AuthUser | null }> = ({ user }) 
                   Started: {formatTs(selectedExec.started_at)} | Completed: {formatTs(selectedExec.completed_at)}
                 </div>
               </div>
+
+              {selectedExec.warnings && selectedExec.warnings.length > 0 && (
+                <div role="note" className="p-2.5 rounded bg-amber-950/30 border border-amber-700/50 text-amber-200 space-y-1">
+                  <div className="font-semibold text-[11px] uppercase tracking-wider">Outcome Warnings &amp; Data Limitations</div>
+                  <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
+                    {selectedExec.warnings.map((w, idx) => (
+                      <li key={idx}>{w}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
               {selectedExec.error_message && (
                 <div role="alert" className="p-2.5 rounded bg-rose-950/40 border border-rose-700/60 text-rose-200 space-y-1">

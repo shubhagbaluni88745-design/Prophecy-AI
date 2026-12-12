@@ -1,17 +1,19 @@
-"""Versioned Automation Engine & Job Execution APIs (Phase A1)."""
+"""Versioned Automation Engine & Job Execution APIs (Phase A1 + A1.5)."""
 
-from typing import Any, Dict, Optional
+from typing import Annotated, Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 from sqlalchemy import desc, func, text
 from sqlalchemy.orm import Session
 
 from backend.app.api.deps import get_current_user, record_audit_log, require_roles
-from backend.app.automation.engine import AlreadyRunningError, automation_engine
+from backend.app.automation.engine import AlreadyRunningError, automation_engine, sanitize_secret_text
 from backend.app.db.models import AutomationExecution, AutomationJob, User
 from backend.app.db.session import get_db
 
 router = APIRouter(prefix="/automation", tags=["Automation Foundation"])
+
+PositiveIntPath = Annotated[int, Path(ge=1)]
 
 
 def _serialize_job(job: AutomationJob) -> Dict[str, Any]:
@@ -41,6 +43,7 @@ def _serialize_job(job: AutomationJob) -> Dict[str, Any]:
 
 
 def _serialize_execution(ex: AutomationExecution, job_name: Optional[str] = None, job_key: Optional[str] = None) -> Dict[str, Any]:
+    summary = ex.execution_summary_json or {}
     return {
         "id": ex.id,
         "job_id": ex.job_id,
@@ -48,13 +51,15 @@ def _serialize_execution(ex: AutomationExecution, job_name: Optional[str] = None
         "job_name": job_name or (ex.job.job_name if ex.job else None),
         "triggered_by_user_id": ex.triggered_by_user_id,
         "execution_status": ex.execution_status,
+        "outcome_status": summary.get("outcome_status") or ex.execution_status,
+        "warnings": summary.get("warnings") if isinstance(summary.get("warnings"), list) else [],
         "trigger_type": ex.trigger_type,
         "attempt_number": ex.attempt_number,
         "started_at": ex.started_at.isoformat() if ex.started_at else None,
         "completed_at": ex.completed_at.isoformat() if ex.completed_at else None,
         "duration_ms": ex.duration_ms,
-        "error_message": ex.error_message,
-        "execution_summary": ex.execution_summary_json or {},
+        "error_message": sanitize_secret_text(ex.error_message) if ex.error_message else None,
+        "execution_summary": summary,
         "created_at": ex.created_at.isoformat() if ex.created_at else None,
     }
 
@@ -100,7 +105,7 @@ def list_automation_jobs(
 
 @router.get("/jobs/{job_id}")
 def get_automation_job(
-    job_id: int,
+    job_id: PositiveIntPath,
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
@@ -122,7 +127,7 @@ def get_automation_job(
 
 @router.post("/jobs/{job_id}/run")
 def trigger_automation_job(
-    job_id: int,
+    job_id: PositiveIntPath,
     request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles("admin")),
@@ -149,7 +154,7 @@ def trigger_automation_job(
         action="automation_job_manual_run",
         resource=f"/automation/jobs/{job_id}/run",
         user=current_user,
-        details=f"job_key={job.job_key} status={execution.execution_status} exec_id={execution.id}",
+        details=sanitize_secret_text(f"job_key={job.job_key} status={execution.execution_status} exec_id={execution.id}"),
     )
     return {
         "job": _serialize_job(job),
@@ -159,7 +164,7 @@ def trigger_automation_job(
 
 @router.post("/jobs/{job_id}/enable")
 def enable_automation_job(
-    job_id: int,
+    job_id: PositiveIntPath,
     request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles("admin")),
@@ -175,14 +180,14 @@ def enable_automation_job(
         action="automation_job_enabled",
         resource=f"/automation/jobs/{job_id}/enable",
         user=current_user,
-        details=f"job_key={job.job_key}",
+        details=sanitize_secret_text(f"job_key={job.job_key}"),
     )
     return {"job": _serialize_job(job)}
 
 
 @router.post("/jobs/{job_id}/disable")
 def disable_automation_job(
-    job_id: int,
+    job_id: PositiveIntPath,
     request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles("admin")),
@@ -198,7 +203,7 @@ def disable_automation_job(
         action="automation_job_disabled",
         resource=f"/automation/jobs/{job_id}/disable",
         user=current_user,
-        details=f"job_key={job.job_key}",
+        details=sanitize_secret_text(f"job_key={job.job_key}"),
     )
     return {"job": _serialize_job(job)}
 
@@ -206,7 +211,7 @@ def disable_automation_job(
 @router.get("/executions")
 def list_automation_executions(
     job_id: Optional[int] = Query(default=None, ge=1),
-    execution_status: Optional[str] = Query(default=None, pattern="^(PENDING|RUNNING|SUCCESS|FAILED)$"),
+    execution_status: Optional[str] = Query(default=None, pattern="^(PENDING|RUNNING|SUCCESS|SKIPPED|FAILED)$"),
     trigger_type: Optional[str] = Query(default=None, pattern="^(scheduled|manual)$"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
@@ -240,7 +245,7 @@ def list_automation_executions(
 
 @router.get("/executions/{execution_id}")
 def get_automation_execution(
-    execution_id: int,
+    execution_id: PositiveIntPath,
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
@@ -281,8 +286,9 @@ def get_automation_health(
         else 0
     )
     sched = automation_engine.get_scheduler_status()
+    guard_blocked = sched.get("scheduler_state") in {"blocked_multi_worker", "blocked_lock_held"}
     return {
-        "status": "healthy" if db_ok else "degraded",
+        "status": "degraded" if (not db_ok or guard_blocked) else "healthy",
         "database_connected": db_ok,
         "registered_jobs": len(jobs),
         "enabled_jobs": sum(1 for j in jobs if j.is_enabled),
