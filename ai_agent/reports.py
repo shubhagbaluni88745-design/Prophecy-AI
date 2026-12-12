@@ -469,6 +469,121 @@ def build_research_report(
         limitations.extend(sim.get("limitations") or [])
         methodology_notes.append("Combines Engine A/B baseline anchors, parameterized stress coefficients, and Phase 4 deterministic yield math.")
 
+    elif rtype == "operational_health":
+        from ai_agent.ops_tools import (
+            tool_get_automation_health,
+            tool_get_city_model_coverage,
+            tool_get_data_source_health,
+            tool_get_model_drift_report,
+            tool_get_notification_delivery_status,
+            tool_get_operational_period_comparison,
+            tool_get_quarantine_summary,
+        )
+
+        period = payload.get("period") or "last_24h"
+        if period == "last_7d":
+            hours = 168
+        elif period == "last_30d":
+            hours = 720
+        elif period == "custom" and payload.get("start_date") and payload.get("end_date"):
+            sd = payload["start_date"]
+            ed = payload["end_date"]
+            if isinstance(sd, str):
+                sd = datetime.fromisoformat(sd).date()
+            if isinstance(ed, str):
+                ed = datetime.fromisoformat(ed).date()
+            hours = max(24, min(720, ((ed - sd).days + 1) * 24))
+        else:
+            hours = 24
+
+        scope_label = f"Platform Operations ({period})"
+        auto_h = tool_get_automation_health(db)
+        cmp_h = tool_get_operational_period_comparison(db, hours=hours)
+        src_h = tool_get_data_source_health(db)
+        dq_h = tool_get_quarantine_summary(db)
+        drift_h = tool_get_model_drift_report(db)
+        cov_h = tool_get_city_model_coverage(db)
+        notif_h = tool_get_notification_delivery_status(db)
+
+        cur = cmp_h.get("current_period") or {}
+        prev = cmp_h.get("previous_period") or {}
+        sched = auto_h.get("scheduler") or {}
+        evt_m = auto_h.get("event_metrics") or {}
+        scorecard = dq_h.get("quality_scorecard") or {}
+
+        key_findings.extend(
+            [
+                {
+                    "text": (
+                        f"Scheduler State: {sched.get('scheduler_state')} (running={sched.get('running')}), "
+                        f"{cur.get('job_executions_total', 0)} job run(s) in period ({cur.get('job_executions_success', 0)} succeeded, "
+                        f"{cur.get('job_executions_failed', 0)} failed vs {prev.get('job_executions_failed', 0)} prior period)."
+                    ),
+                    "fact_type": "verified_system_telemetry",
+                },
+                {
+                    "text": (
+                        f"Event Outbox: pending={evt_m.get('pending_event_count', 0)}, processed={evt_m.get('processed_event_count', 0)}, "
+                        f"failed={evt_m.get('failed_event_count', 0)}; in-app unread notifications={notif_h.get('unread_count', 0)}, "
+                        f"email_delivery={(notif_h.get('channels') or {}).get('email', {}).get('status')}."
+                    ),
+                    "fact_type": "verified_system_telemetry",
+                },
+                {
+                    "text": (
+                        f"Data Sources & Quality: verified_live_sources={src_h.get('verified_live_count', 0)}/{src_h.get('total_sources', 0)}, "
+                        f"trust_score={scorecard.get('overall_data_trust_score')}/100, real_listings={dq_h.get('real_listings', 0)}, "
+                        f"synthetic_listings={dq_h.get('synthetic_listings', 0)}, quarantined={dq_h.get('quarantined_table_count', 0)}."
+                    ),
+                    "fact_type": "synthetic_demo" if dq_h.get("real_listings", 0) == 0 else "verified_system_telemetry",
+                },
+                {
+                    "text": (
+                        f"Model & Surveillance: drift_overall_status={drift_h.get('overall_status')}, "
+                        f"registered_models={len(cov_h.get('registered_models') or [])}, anomalies_detected_in_period={cur.get('anomalies_detected', 0)}."
+                    ),
+                    "fact_type": "synthetic_demo" if drift_h.get("data_classification") == "synthetic_demo" else "verified_system_telemetry",
+                },
+            ]
+        )
+
+        metrics_table.extend(
+            [
+                {"metric": "Job Executions (Period)", "value": cur.get("job_executions_total", 0), "unit": "runs", "origin": "verified_system_telemetry", "period": period},
+                {"metric": "Failed Job Executions", "value": cur.get("job_executions_failed", 0), "unit": "runs", "origin": "verified_system_telemetry", "period": period},
+                {"metric": "Pending / Failed Events", "value": f"{evt_m.get('pending_event_count', 0)} / {evt_m.get('failed_event_count', 0)}", "unit": "events", "origin": "verified_system_telemetry", "period": "live"},
+                {"metric": "Verified Live Data Sources", "value": src_h.get("verified_live_count", 0), "unit": f"of {src_h.get('total_sources', 0)}", "origin": "verified_system_telemetry", "period": "live"},
+                {"metric": "Overall Data Trust Score", "value": scorecard.get("overall_data_trust_score"), "unit": "/100", "origin": "synthetic_demo" if dq_h.get("real_listings", 0) == 0 else "mixed", "period": "live"},
+                {"metric": "Model Drift Status", "value": str(drift_h.get("overall_status")), "unit": "status", "origin": str(drift_h.get("data_classification")), "period": "live"},
+            ]
+        )
+        chart_series.extend(
+            [
+                {"label": "Jobs Succeeded", "primary_value": float(cur.get("job_executions_success", 0)), "secondary_value": float(prev.get("job_executions_success", 0)), "series_a": f"Operational Counts ({period} vs prior)"},
+                {"label": "Jobs Failed", "primary_value": float(cur.get("job_executions_failed", 0)), "secondary_value": float(prev.get("job_executions_failed", 0))},
+                {"label": "Events Processed", "primary_value": float(cur.get("events_processed", 0)), "secondary_value": float(prev.get("events_processed", 0))},
+                {"label": "Anomalies", "primary_value": float(cur.get("anomalies_detected", 0)), "secondary_value": float(prev.get("anomalies_detected", 0))},
+            ]
+        )
+        exec_summary = (
+            f"Operational Health Report ({period}, {hours}h window): Scheduler state={sched.get('scheduler_state')}, "
+            f"{cur.get('job_executions_success', 0)}/{cur.get('job_executions_total', 0)} jobs succeeded, "
+            f"{evt_m.get('failed_event_count', 0)} failed events, {src_h.get('verified_live_count', 0)} verified live sources, "
+            f"drift status='{drift_h.get('overall_status')}'. All external unconfigured sources remain disclosed as unavailable; no auto-retraining occurred."
+        )
+        methodology_notes.extend(
+            [
+                "Aggregates read-only operational telemetry across AutomationEngine, EventProcessor, WorkflowOrchestrator, DataTrustCentre, ModelDriftMonitor, and NotificationCentre.",
+                f"Period window covers {hours} hours ending at report generation UTC timestamp compared against prior {hours}-hour baseline.",
+            ]
+        )
+        if not cmp_h.get("previous_period_has_history"):
+            limitations.append(f"Previous {hours}h baseline window had zero automation/event records for historical delta comparison.")
+        if src_h.get("verified_live_count", 0) == 0:
+            limitations.append("External real-estate sources are currently adapter_only/auth_required and are NOT reported as verified live feeds.")
+        if dq_h.get("real_listings", 0) == 0:
+            limitations.append("Property listings and drift/surveillance baselines currently reflect synthetic demonstration cohorts.")
+
     return {
         "report_id": str(uuid.uuid4())[:12],
         "report_type": rtype,

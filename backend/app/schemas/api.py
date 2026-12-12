@@ -1,3 +1,4 @@
+from datetime import date
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -86,6 +87,7 @@ class AlertCreateRequest(BaseModel):
 class AgentQueryRequest(BaseModel):
     query: str = Field(..., min_length=2, max_length=1200)
     session_id: Optional[str] = Field(default=None, max_length=80)
+    mode: str = Field(default="research", pattern="^(research|operational)$")
 
 
 class AnomalyStatusUpdate(BaseModel):
@@ -171,7 +173,7 @@ class InvestmentAnalysisRequest(BaseModel):
 class ResearchReportRequest(BaseModel):
     report_type: str = Field(
         ...,
-        pattern="^(city_market|locality_intelligence|property_valuation|forecast_analysis|locality_comparison|investment_yield|market_surveillance|market_scenario)$",
+        pattern="^(city_market|locality_intelligence|property_valuation|forecast_analysis|locality_comparison|investment_yield|market_surveillance|market_scenario|operational_health)$",
     )
     city_id: Optional[int] = Field(default=None, ge=1)
     locality_id: Optional[int] = Field(default=None, ge=1)
@@ -186,6 +188,18 @@ class ResearchReportRequest(BaseModel):
     purchase_price_inr: Optional[float] = Field(default=None, gt=0.0, le=10_000_000_000.0)
     expected_monthly_rent_inr: Optional[float] = Field(default=None, ge=0.0, le=50_000_000.0)
     scenario_assumptions: Optional[Dict[str, Any]] = None
+    period: str = Field(default="last_24h", pattern="^(last_24h|last_7d|last_30d|custom)$")
+    start_date: Optional[date] = None
+    end_date: Optional[date] = None
+
+    @model_validator(mode="after")
+    def check_custom_dates(self):
+        if self.period == "custom":
+            if self.start_date is None or self.end_date is None:
+                raise ValueError("start_date and end_date are required when period is 'custom'.")
+            if self.start_date > self.end_date:
+                raise ValueError("start_date cannot be after end_date.")
+        return self
 
     @field_validator("horizon_months")
     @classmethod

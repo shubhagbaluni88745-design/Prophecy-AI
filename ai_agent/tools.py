@@ -17,9 +17,30 @@ from ai_agent.schemas import (
     MarketObservationsInput,
     MarketReportToolInput,
     OfficialIndicesInput,
+    OpsDriftInput,
+    OpsEventDetailInput,
+    OpsEventStatusInput,
+    OpsExecutionDetailInput,
+    OpsJobHistoryInput,
+    OpsPeriodComparisonInput,
+    OpsWorkflowRunInput,
     PropertyValuationToolInput,
     ScenarioToolInput,
     SurveillanceIntelligenceInput,
+)
+from ai_agent.ops_tools import (
+    tool_get_automation_execution_details,
+    tool_get_automation_health,
+    tool_get_automation_job_history,
+    tool_get_city_model_coverage,
+    tool_get_data_source_health,
+    tool_get_event_details,
+    tool_get_event_processing_status,
+    tool_get_model_drift_report,
+    tool_get_notification_delivery_status,
+    tool_get_operational_period_comparison,
+    tool_get_quarantine_summary,
+    tool_get_workflow_execution_details,
 )
 from backend.app.core.security import redact_sensitive_strings, sanitize_untrusted_document
 from backend.app.db.models import (
@@ -1054,6 +1075,88 @@ TOOL_REGISTRY: Dict[str, Tuple[Type[BaseModel], Callable[..., Dict[str, Any]], s
         tool_run_market_scenario_simulation,
         "Run a hypothetical stress scenario (interest rate, demand/supply, infrastructure delay, operating costs) and compare Baseline vs Conservative vs Optimistic outcomes.",
     ),
+    # Phase A3: Strictly Read-Only Operational Intelligence Tools (requires analyst or admin)
+    "get_automation_health": (
+        EmptyInput,
+        lambda db: tool_get_automation_health(db),
+        "Inspect APScheduler state, registered job statuses, and event outbox observability metrics (read-only).",
+    ),
+    "get_automation_job_history": (
+        OpsJobHistoryInput,
+        tool_get_automation_job_history,
+        "Retrieve paginated AutomationJob execution history filtered by job_key, status, or lookback hours (read-only).",
+    ),
+    "get_automation_execution_details": (
+        OpsExecutionDetailInput,
+        tool_get_automation_execution_details,
+        "Inspect detailed execution diagnostics, secret-redacted errors, summary JSON, and emitted events for execution_id (read-only).",
+    ),
+    "get_event_processing_status": (
+        OpsEventStatusInput,
+        tool_get_event_processing_status,
+        "Inspect transactional AutomationEvent queue counts, retries, failures, and recent event rows (read-only).",
+    ),
+    "get_event_details": (
+        OpsEventDetailInput,
+        tool_get_event_details,
+        "Inspect a specific event payload, processing summary, retries, and generated notifications (read-only).",
+    ),
+    "get_workflow_execution_details": (
+        OpsWorkflowRunInput,
+        tool_get_workflow_execution_details,
+        "Inspect multi-step orchestrated pipeline runs including child steps, statuses, and skipped dependencies (read-only).",
+    ),
+    "get_data_source_health": (
+        EmptyInput,
+        lambda db: tool_get_data_source_health(db),
+        "Inspect registered Indian real-estate DataSource statuses, freshness, and verified vs. adapter_only state (read-only).",
+    ),
+    "get_quarantine_summary": (
+        EmptyInput,
+        lambda db: tool_get_quarantine_summary(db),
+        "Inspect Data Quality scorecard, failing checks, synthetic vs real listing counts, and quarantined samples (read-only).",
+    ),
+    "get_model_drift_report": (
+        OpsDriftInput,
+        tool_get_model_drift_report,
+        "Retrieve Phase 6 model input, prediction, and performance drift report with minimum-sample gating (read-only).",
+    ),
+    "get_city_model_coverage": (
+        OfficialIndicesInput,
+        tool_get_city_model_coverage,
+        "Inspect ModelRegistry operational status and city-wise valuation/forecast availability without fabricating readiness (read-only).",
+    ),
+    "get_notification_delivery_status": (
+        EmptyInput,
+        lambda db: tool_get_notification_delivery_status(db),
+        "Inspect in-app notification counts, critical unacknowledged items, and honest email-disabled channel status (read-only).",
+    ),
+    "get_operational_period_comparison": (
+        OpsPeriodComparisonInput,
+        tool_get_operational_period_comparison,
+        "Compare automation, event, anomaly, and notification health metrics between current and previous time windows (read-only).",
+    ),
+}
+
+OPERATIONAL_TOOL_NAMES = {
+    "get_automation_health",
+    "get_automation_job_history",
+    "get_automation_execution_details",
+    "get_event_processing_status",
+    "get_event_details",
+    "get_workflow_execution_details",
+    "get_data_source_health",
+    "get_quarantine_summary",
+    "get_model_drift_report",
+    "get_city_model_coverage",
+    "get_notification_delivery_status",
+    "get_operational_period_comparison",
+}
+
+FOCUSED_OPS_ALLOWLIST = OPERATIONAL_TOOL_NAMES | {
+    "retrieve_data_trust_provenance",
+    "retrieve_model_evaluation_metrics",
+    "analyze_market_surveillance",
 }
 
 
@@ -1061,14 +1164,19 @@ def execute_controlled_tool(
     db: Session,
     tool_name: str,
     raw_arguments: Optional[Dict[str, Any]] = None,
+    caller_role: Optional[str] = None,
 ) -> Tuple[str, Dict[str, Any]]:
     """
     Validates tool_name against TOOL_REGISTRY and arguments via Pydantic.
+    Enforces RBAC for privileged operational tools (`analyst` / `admin`).
     Returns (status, result_dict). Never raises uncaught exceptions to leak internals.
     """
     spec = TOOL_REGISTRY.get(tool_name)
     if not spec:
         return "rejected", {"error": f"Tool '{sanitize_untrusted_document(tool_name, 64)}' is not in the allowlisted tool registry."}
+
+    if tool_name in OPERATIONAL_TOOL_NAMES and caller_role not in {"analyst", "admin"}:
+        return "forbidden", {"error": "Operational intelligence tools require an authenticated Analyst or Admin role."}
 
     schema_cls, fn, _ = spec
     try:
@@ -1085,9 +1193,11 @@ def execute_controlled_tool(
         return "error", {"error": f"Tool '{tool_name}' encountered a backend execution failure."}
 
 
-def get_openai_tool_declarations() -> List[Dict[str, Any]]:
+def get_openai_tool_declarations(operational_only: bool = False) -> List[Dict[str, Any]]:
     declarations: List[Dict[str, Any]] = []
     for name, (schema_cls, _, desc_text) in TOOL_REGISTRY.items():
+        if operational_only and name not in FOCUSED_OPS_ALLOWLIST:
+            continue
         declarations.append(
             {
                 "type": "function",
@@ -1101,9 +1211,11 @@ def get_openai_tool_declarations() -> List[Dict[str, Any]]:
     return declarations
 
 
-def get_gemini_tool_declarations() -> List[Dict[str, Any]]:
+def get_gemini_tool_declarations(operational_only: bool = False) -> List[Dict[str, Any]]:
     funcs: List[Dict[str, Any]] = []
     for name, (schema_cls, _, desc_text) in TOOL_REGISTRY.items():
+        if operational_only and name not in FOCUSED_OPS_ALLOWLIST:
+            continue
         schema = schema_cls.model_json_schema()
         schema.pop("title", None)
         funcs.append(

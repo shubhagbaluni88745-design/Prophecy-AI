@@ -11,6 +11,9 @@
 | `AUTOMATION_HISTORY_MAX_ROWS_PER_JOB` | `500` | Maximum retained execution rows per job (`last_execution_id` and `RUNNING` rows are always preserved). |
 | `FRESHNESS_CHECK_INTERVAL_MINUTES` | `60` | Interval for `data_source_health_check`. |
 | `ANOMALY_SCAN_INTERVAL_MINUTES` | `120` | Interval for `market_surveillance`. |
+| `LLM_PROVIDER` | `none` | Optional Operational/Research AI synthesis provider (`none`, `openai`, or `gemini`). Falls back deterministically when `none` or unavailable. |
+| `LLM_API_KEY` | empty | Optional API key for `LLM_PROVIDER` (never logged or returned in diagnostic evidence). |
+| `LLM_MODEL` | provider default | Target model name when `LLM_PROVIDER` is configured. |
 
 ---
 
@@ -78,10 +81,10 @@ $env:ENABLE_SCHEDULER="false"
 
 ```powershell
 # Compile Python bytecode
-.\.venv\Scripts\python.exe -m compileall -q backend data_engine ml_engine monitoring
+.\.venv\Scripts\python.exe -m compileall -q backend data_engine ml_engine monitoring ai_agent
 
-# Run Automation Foundation & Hardening tests
-.\.venv\Scripts\pytest.exe tests/integration/test_automation_phase_a1.py tests/integration/test_automation_phase_a1_hardening.py -v
+# Run Automation Foundation, Hardening, Event Orchestration, and Operational Intelligence tests
+.\.venv\Scripts\pytest.exe tests/integration/test_automation_phase_a1.py tests/integration/test_automation_phase_a1_hardening.py tests/integration/test_automation_phase_a2.py tests/integration/test_operational_intelligence_phase_a3.py -v
 
 # Run full Backend Pytest suite
 .\.venv\Scripts\pytest.exe -v
@@ -98,8 +101,12 @@ npm test
 ## 5. Security, RBAC & Troubleshooting
 
 - **RBAC Boundaries:**
-  - `viewer` / `analyst`: Read-only access (`GET /api/v1/automation/jobs`, `/executions`, `/health`). Cannot run, enable, or disable jobs (`403 Forbidden`).
-  - `admin`: Required for `POST /run`, `/enable`, `/disable`; every admin mutation writes a secret-sanitized `AuditLog` record.
+  - `viewer` / unauthenticated: Read-only automation views (`GET /api/v1/automation/jobs`, `/executions`, `/health`); **401/403 Forbidden** on all Operational Intelligence endpoints (`/agent/operational/investigate`, `/agent/operational/tools`, `/agent/query?mode=operational`, and `operational_health` report generation/PDF export).
+  - `analyst`: Permitted to query Operational Intelligence diagnostics (`read_only: True`), read the 12 operational tools, and generate `operational_health` reports; cannot trigger, enable, or disable automation jobs (`403 Forbidden`).
+  - `admin`: Full Operational Intelligence + automation mutation controls (`POST /run`, `/enable`, `/disable`, `/events/retry`); every admin mutation and operational investigation writes a secret-sanitized `AuditLog` record.
+- **Operational Intelligence Safety & Offline Behaviour:**
+  - Requests attempting autonomous retries, model retraining/promotion, table drops, or arbitrary SQL are blocked immediately (`synthesis_mode: "security_guardrail"`, `read_only_enforced: True`, `requires_human_review: True`).
+  - When `LLM_PROVIDER=none` or `LLM_API_KEY` is absent (or OpenAI/Gemini returns timeout/`429`/`5xx`/invalid JSON), Operational Intelligence returns verified deterministic findings with explicit `llm_status` (`not_configured`, `timeout_fallback`, `rate_limited_fallback`, `provider_error_fallback`, `invalid_output_fallback`).
 - **Troubleshooting Common States:**
   - **`SCHEDULER BLOCKED` / `blocked_multi_worker`:** Multi-worker (`WEB_CONCURRENCY > 1` or `UVICORN_WORKERS > 1`) detected in `in_process` mode. Switch API workers to `AUTOMATION_SCHEDULER_MODE=dedicated` and start one `python -m backend.app.automation.scheduler`.
   - **Exit code `2` from `backend.app.automation.scheduler` (`blocked_lock_held`):** Another scheduler process already holds `SchedulerOwnershipLock` for `DATABASE_URL`. Inspect lock metadata in `%TEMP%\prophecy_ai_scheduler_locks` or verify running processes before restarting.

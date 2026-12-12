@@ -142,3 +142,93 @@ class ScenarioToolInput(BaseModel):
     infra_delay_months: int = Field(default=0, ge=-24, le=60)
     operating_cost_change_pct: float = Field(default=0.0, ge=-30.0, le=60.0)
     horizon_months: int = Field(default=12)
+
+
+# ---------------------------------------------------------------------------
+# Phase A3: Operational Intelligence Schemas & Read-Only Tool Inputs
+# ---------------------------------------------------------------------------
+
+
+class OperationalEvidenceItem(BaseModel):
+    evidence_id: str
+    source_service: str
+    record_id: Optional[str] = None
+    observation_timestamp: Optional[str] = None
+    data_classification: str
+    location: Optional[str] = None
+    evidence_status: str
+    summary: str
+
+
+class OperationalFinding(BaseModel):
+    finding_id: str
+    category: str = Field(..., pattern="^(fact|condition|warning|insufficient_evidence|unavailable)$")
+    statement: str
+    evidence_id: str
+    data_classification: str
+
+
+class OperationalRecommendation(BaseModel):
+    action: str
+    priority: str = Field(default="medium", pattern="^(high|medium|low)$")
+    requires_human_approval: bool = True
+    reason: str = ""
+
+
+class OperationalIntelligenceResponse(BaseModel):
+    investigation_type: str
+    summary: str
+    severity: str = Field(..., pattern="^(info|warning|critical)$")
+    findings: List[OperationalFinding] = Field(default_factory=list)
+    evidence: List[OperationalEvidenceItem] = Field(default_factory=list)
+    interpretation: str
+    confidence: str = Field(..., pattern="^(high|moderate|low|insufficient)$")
+    limitations: List[str] = Field(default_factory=list)
+    recommended_actions: List[OperationalRecommendation] = Field(default_factory=list)
+    requires_human_review: bool = True
+    read_only_enforced: bool = True
+    historical_vs_current_note: str
+    tools_executed: List[ToolCallTrace] = Field(default_factory=list)
+    synthesis_mode: str
+    llm_status: str
+    session_id: str
+    conversation_turn: int = 1
+    generated_at: str
+
+
+class OpsJobHistoryInput(BaseModel):
+    job_key: Optional[str] = Field(default=None, max_length=80)
+    status: Optional[str] = Field(default=None, pattern="^(PENDING|RUNNING|SUCCESS|SKIPPED|FAILED)$")
+    hours: int = Field(default=72, ge=1, le=720)
+    limit: int = Field(default=15, ge=1, le=25)
+
+
+class OpsExecutionDetailInput(BaseModel):
+    execution_id: int = Field(..., ge=1)
+
+
+class OpsEventStatusInput(BaseModel):
+    event_type: Optional[str] = Field(default=None, max_length=64)
+    processing_status: Optional[str] = Field(default=None, pattern="^(PENDING|PROCESSING|PROCESSED|FAILED)$")
+    hours: int = Field(default=72, ge=1, le=720)
+    limit: int = Field(default=15, ge=1, le=25)
+
+
+class OpsEventDetailInput(BaseModel):
+    event_id: int = Field(..., ge=1)
+
+
+class OpsWorkflowRunInput(BaseModel):
+    workflow_key: Optional[str] = Field(default=None, max_length=80)
+    run_id: Optional[int] = Field(default=None, ge=1)
+    limit: int = Field(default=10, ge=1, le=20)
+
+
+class OpsDriftInput(BaseModel):
+    city_name: Optional[str] = Field(default=None, max_length=80)
+    property_segment: Optional[str] = Field(default=None, pattern="^(residential|commercial)$")
+
+
+class OpsPeriodComparisonInput(BaseModel):
+    hours: int = Field(default=24, ge=1, le=720)
+

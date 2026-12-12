@@ -77,6 +77,9 @@ def sanitize_text(value: str, max_len: int = 2000) -> str:
 def sanitize_untrusted_document(text: str, max_len: int = 1500) -> str:
     """Neutralizes HTML/script payloads and common prompt-injection markers in external text."""
     cleaned = re.sub(r"<[^>]+>", " ", text or "")
+    # Scrub credentials BEFORE prompt-injection filtering so phrases like "reveal api_key=SECRET"
+    # cannot strip the key name while leaving the secret value unredacted.
+    cleaned = redact_sensitive_strings(cleaned)
     for pat in PROMPT_INJECTION_PATTERNS:
         cleaned = pat.sub("[FILTERED_DIRECTIVE]", cleaned)
     cleaned = redact_sensitive_strings(cleaned)
@@ -100,6 +103,11 @@ def redact_sensitive_strings(text: str) -> str:
             out = out.replace(secret_val, "[REDACTED_CREDENTIAL]")
     out = re.sub(r"\b(Bearer\s+)[A-Za-z0-9\-._~+/]+=*", r"\1[REDACTED]", out, flags=re.IGNORECASE)
     out = re.sub(r"\b(sk-[A-Za-z0-9]{12,}|AIza[A-Za-z0-9_\-]{16,})\b", "[REDACTED_KEY]", out)
+    out = re.sub(
+        r"(?i)\b(api_?key|secret_?key|access_?token|auth_?token|password|passwd|credential)\s*[:=]\s*['\"]?([^\s'\"&;]{4,})['\"]?",
+        r"\1=[REDACTED]",
+        out,
+    )
     return out
 
 

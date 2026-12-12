@@ -5,11 +5,12 @@ from fastapi.responses import Response
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
+from ai_agent.operational import run_operational_investigation
 from ai_agent.orchestrator import run_agent_query
 from ai_agent.reports import build_research_report, render_research_report_pdf
-from ai_agent.schemas import AgentStructuredResponse
-from ai_agent.tools import get_openai_tool_declarations
-from backend.app.api.deps import get_current_user, get_optional_user, record_audit_log
+from ai_agent.schemas import AgentStructuredResponse, OperationalIntelligenceResponse
+from ai_agent.tools import OPERATIONAL_TOOL_NAMES, get_openai_tool_declarations
+from backend.app.api.deps import get_current_user, get_optional_user, record_audit_log, require_roles
 from backend.app.core.config import get_settings
 from backend.app.core.rate_limit import limiter
 from backend.app.db.models import AgentConversation, GeneratedReportRecord, User
@@ -33,7 +34,7 @@ def _persist_generated_report(
         title=str(report.get("title", f"{payload.report_type} Report"))[:240],
         city_id=payload.city_id,
         locality_id=payload.locality_id,
-        request_params_json=payload.model_dump(),
+        request_params_json=payload.model_dump(mode="json"),
         payload_json=report,
     )
     db.add(rec)
@@ -42,7 +43,7 @@ def _persist_generated_report(
     return rec.id
 
 
-@router.post("/query", response_model=AgentStructuredResponse)
+@router.post("/query")
 @limiter.limit(settings.RATE_LIMIT_AGENT)
 def query_agent(
     request: Request,
@@ -50,12 +51,77 @@ def query_agent(
     db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_optional_user),
 ):
+    if payload.mode == "operational":
+        if current_user is None:
+            raise HTTPException(status_code=401, detail="Authentication credentials required for Operational Intelligence.")
+        if current_user.role not in {"analyst", "admin"}:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Role '{current_user.role}' lacks permission for Operational Intelligence. Required: analyst, admin.",
+            )
+        ops_res = run_operational_investigation(
+            db=db,
+            raw_query=payload.query,
+            caller_role=current_user.role,
+            user_id=current_user.id,
+            session_id=payload.session_id,
+        )
+        record_audit_log(
+            db,
+            request,
+            action="operational_intelligence_query",
+            resource="/agent/query?mode=operational",
+            user=current_user,
+            details=f"type={ops_res.investigation_type} severity={ops_res.severity} llm={ops_res.llm_status}",
+        )
+        return ops_res
+
     return run_agent_query(
         db=db,
         raw_query=payload.query,
         user_id=current_user.id if current_user else None,
         session_id=payload.session_id,
     )
+
+
+@router.post("/operational/investigate", response_model=OperationalIntelligenceResponse)
+@limiter.limit(settings.RATE_LIMIT_AGENT)
+def investigate_operations(
+    request: Request,
+    payload: AgentQueryRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("analyst", "admin")),
+):
+    ops_res = run_operational_investigation(
+        db=db,
+        raw_query=payload.query,
+        caller_role=current_user.role,
+        user_id=current_user.id,
+        session_id=payload.session_id,
+    )
+    record_audit_log(
+        db,
+        request,
+        action="operational_intelligence_investigation",
+        resource="/agent/operational/investigate",
+        user=current_user,
+        details=f"type={ops_res.investigation_type} severity={ops_res.severity} tools={len(ops_res.tools_executed)}",
+    )
+    return ops_res
+
+
+@router.get("/operational/tools")
+def list_operational_tools(_: User = Depends(require_roles("analyst", "admin"))):
+    tools = [
+        {
+            "name": decl["function"]["name"],
+            "description": decl["function"]["description"],
+            "parameters": decl["function"]["parameters"],
+            "read_only": True,
+        }
+        for decl in get_openai_tool_declarations(operational_only=True)
+    ]
+    return {"count": len(tools), "read_only": True, "tools": tools}
 
 
 @router.get("/tools")
@@ -67,6 +133,7 @@ def list_controlled_agent_tools():
             "parameters": decl["function"]["parameters"],
         }
         for decl in get_openai_tool_declarations()
+        if decl["function"]["name"] not in OPERATIONAL_TOOL_NAMES
     ]
     return {"count": len(tools), "tools": tools}
 
@@ -139,8 +206,13 @@ def generate_research_report(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    if payload.report_type == "operational_health" and current_user.role not in {"analyst", "admin"}:
+        raise HTTPException(
+            status_code=403,
+            detail="Operational health reports require Analyst or Admin authorization.",
+        )
     try:
-        report = build_research_report(db, payload.model_dump(), generated_by_email=current_user.email)
+        report = build_research_report(db, payload.model_dump(mode="json"), generated_by_email=current_user.email)
         saved_id = _persist_generated_report(db, current_user, payload, report)
         report["saved_record_id"] = saved_id
         record_audit_log(
@@ -164,8 +236,13 @@ def export_research_report_pdf(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    if payload.report_type == "operational_health" and current_user.role not in {"analyst", "admin"}:
+        raise HTTPException(
+            status_code=403,
+            detail="Operational health reports require Analyst or Admin authorization.",
+        )
     try:
-        report = build_research_report(db, payload.model_dump(), generated_by_email=current_user.email)
+        report = build_research_report(db, payload.model_dump(mode="json"), generated_by_email=current_user.email)
         _persist_generated_report(db, current_user, payload, report)
         pdf_bytes = render_research_report_pdf(report)
         record_audit_log(

@@ -29,6 +29,52 @@ import { apiFetch } from "../api/client";
 import { Badge } from "../components/Badge";
 import { AuthUser, GeoHierarchy, SavedReportSummary } from "../types/api";
 
+export interface OperationalResponse {
+  investigation_type: string;
+  summary: string;
+  severity: "info" | "warning" | "critical";
+  findings: Array<{
+    finding_id: string;
+    category: string;
+    statement: string;
+    evidence_id: string;
+    data_classification: string;
+  }>;
+  evidence: Array<{
+    evidence_id: string;
+    source_service: string;
+    record_id?: string | null;
+    observation_timestamp?: string | null;
+    data_classification: string;
+    location?: string | null;
+    evidence_status: string;
+    summary: string;
+  }>;
+  interpretation: string;
+  confidence: string;
+  limitations: string[];
+  recommended_actions: Array<{
+    action: string;
+    priority: string;
+    requires_human_approval: boolean;
+    reason: string;
+  }>;
+  requires_human_review: boolean;
+  read_only_enforced: boolean;
+  historical_vs_current_note: string;
+  tools_executed: Array<{
+    tool_name: string;
+    arguments: Record<string, unknown>;
+    status: string;
+    summary: string;
+  }>;
+  synthesis_mode: string;
+  llm_status: string;
+  session_id: string;
+  conversation_turn: number;
+  generated_at: string;
+}
+
 export interface AgentResponse {
   intent: string;
   answer_markdown: string;
@@ -66,6 +112,7 @@ export interface AgentResponse {
   conversation_turn?: number;
   synthesis_mode?: string;
   active_context?: { cities?: string[]; localities?: string[] };
+  operational_response?: OperationalResponse;
 }
 
 interface HistoryItem {
@@ -120,6 +167,15 @@ const SUGGESTED_PROMPTS: PromptChip[] = [
   { category: "Coverage", text: "Which cities currently have verified or demo data?" },
 ];
 
+const OPS_SUGGESTED_PROMPTS: PromptChip[] = [
+  { category: "Failed Job", text: "Why did the latest failed job fail and what should I investigate first?" },
+  { category: "Sources", text: "Which data sources are currently unavailable?" },
+  { category: "Quality", text: "Explain the latest data-quality warning and quarantined records" },
+  { category: "Drift", text: "What caused the current model drift or reliability warning?" },
+  { category: "Anomalies", text: "Are detected market anomalies based on verified or synthetic data?" },
+  { category: "Compare 24h", text: "Compare today's system health with the previous 24 hours" },
+];
+
 const REPORT_TYPES = [
   { id: "city_market", label: "City Market Research" },
   { id: "locality_intelligence", label: "Locality Intelligence" },
@@ -129,6 +185,7 @@ const REPORT_TYPES = [
   { id: "investment_yield", label: "Investment & Rental Yield" },
   { id: "market_surveillance", label: "Market Surveillance" },
   { id: "market_scenario", label: "Hypothetical Market Scenario" },
+  { id: "operational_health", label: "Operational Health & Automation (Admin/Analyst)" },
 ];
 
 function originBadgeTone(origin: string): "amber" | "teal" | "emerald" | "slate" {
@@ -140,9 +197,16 @@ function originBadgeTone(origin: string): "amber" | "teal" | "emerald" | "slate"
 }
 
 function synthesisLabel(mode?: string): { label: string; tone: "teal" | "emerald" | "rose" | "slate" } {
-  if (mode === "llm_tool_grounded") return { label: "LLM + TOOL GROUNDED", tone: "emerald" };
+  if (mode === "llm_tool_grounded" || mode === "llm_ops_grounded") return { label: "LLM + TOOL GROUNDED", tone: "emerald" };
   if (mode === "security_guardrail") return { label: "SECURITY GUARDRAIL", tone: "rose" };
+  if (mode === "deterministic_ops_synthesis") return { label: "OFFLINE DETERMINISTIC OPS SYNTHESIS", tone: "teal" };
   return { label: "DETERMINISTIC TOOL SYNTHESIS", tone: "teal" };
+}
+
+function opsSeverityTone(sev: string): "rose" | "amber" | "emerald" {
+  if (sev === "critical") return "rose";
+  if (sev === "warning") return "amber";
+  return "emerald";
 }
 
 export const AIAssistantModule: React.FC<{
@@ -153,6 +217,7 @@ export const AIAssistantModule: React.FC<{
   const [internalGeo, setInternalGeo] = useState<GeoHierarchy | null>(geo);
   const activeGeo = geo || internalGeo;
 
+  const [assistantMode, setAssistantMode] = useState<"research" | "operational">("research");
   const [query, setQuery] = useState("");
   const [sessionId, setSessionId] = useState<string | undefined>(undefined);
   const [messages, setMessages] = useState<Array<{ q: string; res: AgentResponse; askedAt: string }>>([]);
@@ -168,6 +233,7 @@ export const AIAssistantModule: React.FC<{
   // Report generator panel state
   const [showReportPanel, setShowReportPanel] = useState(false);
   const [reportType, setReportType] = useState<string>("city_market");
+  const [repPeriod, setRepPeriod] = useState<"last_24h" | "last_7d" | "last_30d">("last_24h");
   const [repCityId, setRepCityId] = useState<string>("");
   const didRepAutoInitRef = useRef<boolean>(false);
   const [repLocId, setRepLocId] = useState<string>("");
@@ -284,18 +350,49 @@ export const AIAssistantModule: React.FC<{
     setError(null);
     setLastFailedQuery(null);
     try {
-      const res = await apiFetch<AgentResponse>("/agent/query", {
-        method: "POST",
-        body: JSON.stringify({ query: trimmed, session_id: sessionId }),
-      });
-      setSessionId(res.session_id);
-      setMessages((prev) => [
-        ...prev,
-        { q: trimmed, res, askedAt: new Date().toLocaleTimeString() },
-      ]);
+      if (assistantMode === "operational") {
+        const opsRes = await apiFetch<OperationalResponse>("/agent/operational/investigate", {
+          method: "POST",
+          body: JSON.stringify({ query: trimmed, session_id: sessionId, mode: "operational" }),
+        });
+        const wrapped: AgentResponse = {
+          intent: `ops:${opsRes.investigation_type}`,
+          answer_markdown: `${opsRes.summary}\n\n${opsRes.interpretation}`,
+          key_findings: opsRes.findings.map((f) => `[${f.evidence_id}] ${f.statement}`),
+          tools_executed: opsRes.tools_executed,
+          citations: opsRes.evidence.map((e) => ({
+            source: e.source_service,
+            data_origin: e.data_classification,
+            verification_status: e.evidence_status,
+            timestamp: e.observation_timestamp,
+            note: e.summary,
+          })),
+          data_freshness: opsRes.historical_vs_current_note,
+          limitations: opsRes.limitations,
+          session_id: opsRes.session_id,
+          conversation_turn: opsRes.conversation_turn,
+          synthesis_mode: opsRes.synthesis_mode,
+          operational_response: opsRes,
+        };
+        setSessionId(opsRes.session_id);
+        setMessages((prev) => [
+          ...prev,
+          { q: trimmed, res: wrapped, askedAt: new Date().toLocaleTimeString() },
+        ]);
+      } else {
+        const res = await apiFetch<AgentResponse>("/agent/query", {
+          method: "POST",
+          body: JSON.stringify({ query: trimmed, session_id: sessionId, mode: "research" }),
+        });
+        setSessionId(res.session_id);
+        setMessages((prev) => [
+          ...prev,
+          { q: trimmed, res, askedAt: new Date().toLocaleTimeString() },
+        ]);
+      }
       setQuery("");
     } catch (e) {
-      setError((e as Error).message || "Failed to contact AI Research Assistant backend.");
+      setError((e as Error).message || "Failed to contact AI Assistant backend.");
       setLastFailedQuery(trimmed);
     } finally {
       setLoading(false);
@@ -304,9 +401,10 @@ export const AIAssistantModule: React.FC<{
 
   const buildReportPayload = () => ({
     report_type: reportType,
-    city_id: repCityId ? Number(repCityId) : null,
-    locality_id: repLocId ? Number(repLocId) : null,
+    city_id: reportType === "operational_health" ? null : (repCityId ? Number(repCityId) : null),
+    locality_id: reportType === "operational_health" ? null : (repLocId ? Number(repLocId) : null),
     horizon_months: repHorizon,
+    period: repPeriod,
     purchase_price_inr: reportType === "investment_yield" && repPrice ? Number(repPrice) : null,
     expected_monthly_rent_inr: reportType === "investment_yield" && repRent ? Number(repRent) : null,
   });
@@ -456,6 +554,49 @@ export const AIAssistantModule: React.FC<{
         </div>
       </div>
 
+      {/* Mode Switcher: Market Research vs Operational Intelligence (Phase A3) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-navy-900 border border-slate-800 rounded-lg p-2.5 text-xs">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setAssistantMode("research")}
+            className={`px-3 py-1.5 rounded border font-medium ${
+              assistantMode === "research"
+                ? "bg-teal-500/15 border-teal-500/40 text-teal-200"
+                : "bg-navy-950 border-slate-800 text-slate-300"
+            }`}
+          >
+            Market Research Mode
+          </button>
+          <button
+            type="button"
+            onClick={() => setAssistantMode("operational")}
+            className={`px-3 py-1.5 rounded border font-medium ${
+              assistantMode === "operational"
+                ? "bg-sky-500/15 border-sky-500/40 text-sky-200"
+                : "bg-navy-950 border-slate-800 text-slate-300"
+            }`}
+          >
+            Operational Intelligence Mode
+          </button>
+        </div>
+        {assistantMode === "operational" && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge label="READ-ONLY • ADMIN APPROVAL REQUIRED" tone="amber" />
+            <button
+              type="button"
+              onClick={() => {
+                setReportType("operational_health");
+                setShowReportPanel(true);
+              }}
+              className="px-2.5 py-1 rounded bg-navy-950 border border-slate-700 hover:border-sky-500 text-sky-200"
+            >
+              Generate Operational Health Report
+            </button>
+          </div>
+        )}
+      </div>
+
       {/* Collapsible Research History Drawer */}
       {showHistory && (
         <div className="bg-navy-900 border border-slate-800 rounded-lg p-3.5 text-xs space-y-2">
@@ -587,6 +728,22 @@ export const AIAssistantModule: React.FC<{
                   />
                 </div>
               </>
+            ) : reportType === "operational_health" ? (
+              <div>
+                <label className="text-[11px] text-slate-400 block mb-1" htmlFor="rep-period">
+                  Reporting Window
+                </label>
+                <select
+                  id="rep-period"
+                  value={repPeriod}
+                  onChange={(e) => setRepPeriod(e.target.value as "last_24h" | "last_7d" | "last_30d")}
+                  className="w-full bg-navy-950 border border-slate-700 rounded px-2 py-1.5 text-slate-100"
+                >
+                  <option value="last_24h">Last 24 Hours</option>
+                  <option value="last_7d">Last 7 Days</option>
+                  <option value="last_30d">Last 30 Days</option>
+                </select>
+              </div>
             ) : (
               <div>
                 <label className="text-[11px] text-slate-400 block mb-1" htmlFor="rep-horizon">
@@ -741,7 +898,7 @@ export const AIAssistantModule: React.FC<{
           Suggested Research Prompts
         </div>
         <div className="flex flex-wrap gap-2">
-          {SUGGESTED_PROMPTS.map((p) => (
+          {(assistantMode === "operational" ? OPS_SUGGESTED_PROMPTS : SUGGESTED_PROMPTS).map((p) => (
             <button
               key={p.text}
               type="button"
@@ -851,6 +1008,58 @@ export const AIAssistantModule: React.FC<{
                   <div className="whitespace-pre-line text-slate-200 leading-relaxed">
                     {m.res.answer_markdown}
                   </div>
+
+                  {m.res.operational_response && (
+                    <div className="space-y-3 pt-2 border-t border-slate-800/80">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge
+                          label={`SEVERITY: ${m.res.operational_response.severity.toUpperCase()}`}
+                          tone={opsSeverityTone(m.res.operational_response.severity)}
+                        />
+                        <Badge
+                          label={`CONFIDENCE: ${m.res.operational_response.confidence.toUpperCase()}`}
+                          tone="slate"
+                        />
+                        <Badge label="READ-ONLY • NO AUTONOMOUS CHANGES" tone="amber" />
+                      </div>
+
+                      {m.res.operational_response.llm_status !== "used" && (
+                        <div className="p-2 rounded bg-slate-900/80 border border-slate-700 text-[11px] text-slate-300">
+                          LLM provider status: <strong>{m.res.operational_response.llm_status}</strong> — showing verified deterministic backend diagnostics (no AI fabrication).
+                        </div>
+                      )}
+
+                      {m.res.operational_response.evidence.length > 0 && (
+                        <div className="p-2.5 rounded bg-navy-900/70 border border-slate-800 space-y-1.5">
+                          <div className="text-[11px] font-semibold text-sky-300">Verified Evidence &amp; Origin Classification</div>
+                          <div className="space-y-1">
+                            {m.res.operational_response.evidence.map((ev) => (
+                              <div key={ev.evidence_id} className="p-2 rounded bg-navy-950 border border-slate-800 text-[11px] flex flex-wrap justify-between gap-2">
+                                <div>
+                                  <span className="font-mono font-semibold text-teal-300">{ev.evidence_id}</span>{" "}
+                                  <span className="text-slate-200">({ev.source_service})</span> — {ev.summary}
+                                </div>
+                                <Badge label={ev.data_classification} tone={originBadgeTone(ev.data_classification)} />
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {m.res.operational_response.recommended_actions.length > 0 && (
+                        <div className="p-2.5 rounded bg-navy-900/70 border border-slate-800 space-y-1">
+                          <div className="text-[11px] font-semibold text-amber-300">Recommended Next Steps (Administrator Approval Required)</div>
+                          <ul className="list-disc pl-4 space-y-0.5 text-slate-300 text-[11px]">
+                            {m.res.operational_response.recommended_actions.map((rec, ri) => (
+                              <li key={ri}>
+                                <strong className="uppercase">[{rec.priority}]</strong> {rec.action} — <span className="text-slate-400">{rec.reason}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {findings.length > 0 && (
                     <div className="p-2.5 rounded bg-navy-900/70 border border-slate-800 space-y-1">
