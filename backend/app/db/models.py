@@ -158,6 +158,10 @@ class DataSource(Base):
     verification_status: Mapped[str] = mapped_column(String(48), default="unverified", server_default="unverified")
     expected_cadence_hours: Mapped[int] = mapped_column(Integer, default=24, server_default="24")
     source_attribution: Mapped[str] = mapped_column(Text, default="", server_default="")
+    publisher_organization: Mapped[str] = mapped_column(String(180), default="", server_default="")
+    source_classification: Mapped[str] = mapped_column(String(48), default="unknown", server_default="unknown")
+    license_status: Mapped[str] = mapped_column(String(32), default="unverified", server_default="unverified")
+    permitted_use_notes: Mapped[str] = mapped_column(Text, default="", server_default="")
     auth_required: Mapped[bool] = mapped_column(Boolean, default=False)
     is_configured: Mapped[bool] = mapped_column(Boolean, default=False)
     robots_respected: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -341,12 +345,14 @@ class QuarantinedRecord(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     ingestion_run_id: Mapped[Optional[int]] = mapped_column(ForeignKey("ingestion_runs.id", ondelete="SET NULL"), nullable=True, index=True)
+    dataset_id: Mapped[Optional[int]] = mapped_column(ForeignKey("official_datasets.id", ondelete="SET NULL"), nullable=True, index=True)
     source_id: Mapped[int] = mapped_column(ForeignKey("data_sources.id", ondelete="CASCADE"), nullable=False, index=True)
     entity_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     source_record_id: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
     city_id: Mapped[Optional[int]] = mapped_column(ForeignKey("cities.id", ondelete="SET NULL"), nullable=True, index=True)
     locality_id: Mapped[Optional[int]] = mapped_column(ForeignKey("localities.id", ondelete="SET NULL"), nullable=True, index=True)
     rejection_reason: Mapped[str] = mapped_column(String(180), nullable=False)
+    resolution_status: Mapped[str] = mapped_column(String(32), default="open", server_default="open")
     validation_issues_json: Mapped[List[Dict[str, Any]]] = mapped_column(JSON, default=list)
     raw_payload_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSON, nullable=True)
     quarantined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
@@ -894,3 +900,68 @@ class AutomationWorkflowRun(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     workflow: Mapped["AutomationWorkflow"] = relationship(back_populates="runs")
+
+
+class OfficialDataset(Base):
+    """Dataset-level registry under DataSource enforcing licence gating, provenance & checksum tracking."""
+    __tablename__ = "official_datasets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    dataset_key: Mapped[str] = mapped_column(String(100), unique=True, nullable=False, index=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("data_sources.id", ondelete="CASCADE"), nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(220), nullable=False)
+    publisher: Mapped[str] = mapped_column(String(180), nullable=False)
+    source_classification: Mapped[str] = mapped_column(String(48), default="unknown", server_default="unknown", index=True)
+    dataset_url: Mapped[str] = mapped_column(String(500), nullable=False)
+    resource_identifier: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    data_category: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    geographic_resolution: Mapped[str] = mapped_column(String(32), default="national", server_default="national")
+    temporal_coverage: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    update_frequency: Mapped[str] = mapped_column(String(48), default="quarterly", server_default="quarterly")
+    access_method: Mapped[str] = mapped_column(String(48), default="portal_interactive_export", server_default="portal_interactive_export")
+    available_formats_json: Mapped[List[str]] = mapped_column(JSON, default=list)
+    license_name: Mapped[str] = mapped_column(String(160), default="Unverified", server_default="Unverified")
+    license_status: Mapped[str] = mapped_column(String(32), default="unverified", server_default="unverified", index=True)
+    permitted_use: Mapped[str] = mapped_column(Text, default="", server_default="")
+    attribution_text: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    approved_for_ingestion: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", index=True)
+    acquisition_status: Mapped[str] = mapped_column(String(40), default="discovered", server_default="discovered", index=True)
+    publication_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    last_retrieved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    sha256_checksum: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    local_file_path: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
+    file_size_bytes: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    record_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    covered_geo_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    known_limitations: Mapped[str] = mapped_column(Text, default="", server_default="")
+    metadata_json: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    attempts: Mapped[List["AcquisitionAttempt"]] = relationship(
+        back_populates="dataset",
+        cascade="all, delete-orphan",
+    )
+
+
+class AcquisitionAttempt(Base):
+    """Audit trail for every lawful access, download, checksum verification, or blocked probe."""
+    __tablename__ = "acquisition_attempts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    dataset_id: Mapped[int] = mapped_column(ForeignKey("official_datasets.id", ondelete="CASCADE"), nullable=False, index=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("data_sources.id", ondelete="CASCADE"), nullable=False, index=True)
+    attempted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    attempt_mode: Mapped[str] = mapped_column(String(48), nullable=False)
+    status: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    http_status_code: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    target_url: Mapped[str] = mapped_column(String(500), default="", server_default="")
+    local_file_path: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
+    sha256_checksum: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    is_duplicate_download: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    error_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    diagnostics_json: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict)
+
+    dataset: Mapped["OfficialDataset"] = relationship(back_populates="attempts")

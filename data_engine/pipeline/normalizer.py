@@ -34,6 +34,19 @@ CITY_SYNONYM_MAP = {
     "hyderabad (incl. rangareddy)": "Hyderabad",
 }
 
+STATE_SYNONYM_MAP = {
+    "delhi nct": "Delhi",
+    "delhi (nct)": "Delhi",
+    "nct of delhi": "Delhi",
+    "jammu & kashmir": "Jammu and Kashmir",
+    "j&k": "Jammu and Kashmir",
+    "andaman & nicobar islands": "Andaman and Nicobar Islands",
+    "dadra & nagar haveli and daman & diu": "Dadra and Nagar Haveli and Daman and Diu",
+    "orissa": "Odisha",
+    "uttaranchal": "Uttarakhand",
+    "pondicherry": "Puducherry",
+}
+
 FY_QUARTER_MONTH = {"1": (0, 6), "2": (0, 9), "3": (0, 12), "4": (1, 3)}
 CAL_QUARTER_MONTH = {"1": 3, "2": 6, "3": 9, "4": 12}
 
@@ -152,6 +165,34 @@ def resolve_city_mapping(raw_city: Optional[str], city_name_to_id: Dict[str, int
         if cname.lower() == lower:
             return {"is_national": False, "city_id": cid, "canonical_name": cname, "matched": True}
     return {"is_national": False, "city_id": None, "canonical_name": None, "matched": False}
+
+
+def resolve_state_mapping(raw_state: Optional[str], state_name_to_id: Dict[str, int]) -> Dict[str, Any]:
+    """Maps raw official State/UT strings against stable State IDs without guessing or disaggregating."""
+    cleaned = (raw_state or "").strip()
+    if not cleaned:
+        return {"state_id": None, "canonical_name": None, "matched": False}
+    lower = re.sub(r"\s+", " ", cleaned.lower())
+    canonical = STATE_SYNONYM_MAP.get(lower)
+    if canonical:
+        sid = state_name_to_id.get(canonical)
+        return {"state_id": sid, "canonical_name": canonical, "matched": sid is not None}
+    for sname, sid in state_name_to_id.items():
+        if sname.lower() == lower:
+            return {"state_id": sid, "canonical_name": sname, "matched": True}
+    return {"state_id": None, "canonical_name": None, "matched": False}
+
+
+def resolve_district_mapping(raw_district: Optional[str], district_name_to_id: Dict[str, int]) -> Dict[str, Any]:
+    """Maps official district strings strictly to District IDs without splitting across cities."""
+    cleaned = (raw_district or "").strip()
+    if not cleaned:
+        return {"district_id": None, "canonical_name": None, "matched": False}
+    lower = re.sub(r"\s+", " ", cleaned.lower())
+    for dname, did in district_name_to_id.items():
+        if dname.lower() == lower:
+            return {"district_id": did, "canonical_name": dname, "matched": True}
+    return {"district_id": None, "canonical_name": None, "matched": False}
 
 
 def normalize_property_type(raw_type: str) -> str:

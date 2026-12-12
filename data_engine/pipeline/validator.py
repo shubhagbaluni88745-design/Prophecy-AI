@@ -291,6 +291,42 @@ def validate_index_observation(
     return ValidationOutcome(is_valid=is_valid, status="validated" if is_valid else "quarantined", quality_score=clamped, issues=issues)
 
 
+def validate_dataset_licence_gate(license_status: str, approved_for_ingestion: bool) -> ValidationOutcome:
+    """Enforces D2 licence verification gating before ingesting non-fixture external datasets."""
+    issues: List[ValidationIssue] = []
+    if license_status != "verified" or not approved_for_ingestion:
+        issues.append(
+            ValidationIssue(
+                check_name="licence_verification_gate",
+                severity="high",
+                details=f"Dataset blocked by licence gate (license_status={license_status!r}, approved_for_ingestion={approved_for_ingestion}).",
+            )
+        )
+        return ValidationOutcome(is_valid=False, status="quarantined", quality_score=0.0, issues=issues)
+    return ValidationOutcome(is_valid=True, status="validated", quality_score=1.0, issues=[])
+
+
+def validate_schema_drift(headers: List[str], required_column_groups: List[Set[str]]) -> ValidationOutcome:
+    """Checks parsed dataset headers against required column synonyms to detect upstream schema drift."""
+    normalized = {h.strip().lower() for h in headers if h}
+    issues: List[ValidationIssue] = []
+    score = 1.0
+    for grp in required_column_groups:
+        if not (normalized & {c.lower() for c in grp}):
+            issues.append(
+                ValidationIssue(
+                    check_name="schema_drift_missing_column",
+                    severity="high",
+                    details=f"Missing required column matching any of {sorted(grp)}.",
+                )
+            )
+            score -= 0.45
+    has_high = any(i.severity == "high" for i in issues)
+    clamped = max(0.0, round(score, 3))
+    is_valid = not has_high and clamped >= 0.6
+    return ValidationOutcome(is_valid=is_valid, status="validated" if is_valid else "quarantined", quality_score=clamped, issues=issues)
+
+
 def validate_cpi_indicator(record: Dict[str, Any]) -> ValidationOutcome:
     """Validates MoSPI CPI Housing economic indicator rows (never mixed with unit property prices)."""
     issues: List[ValidationIssue] = []
@@ -308,6 +344,42 @@ def validate_cpi_indicator(record: Dict[str, Any]) -> ValidationOutcome:
             issues.append(ValidationIssue("cpi_value_out_of_bounds", "high", f"CPI housing value {fval} outside (0, 2000]."))
             score -= 0.5
 
+    has_high = any(i.severity == "high" for i in issues)
+    clamped = max(0.0, round(score, 3))
+    is_valid = not has_high and clamped >= 0.6
+    return ValidationOutcome(is_valid=is_valid, status="validated" if is_valid else "quarantined", quality_score=clamped, issues=issues)
+
+
+def validate_dataset_licence_gate(license_status: str, approved_for_ingestion: bool) -> ValidationOutcome:
+    """Enforces D2 licence verification gating before ingesting non-fixture external datasets."""
+    issues: List[ValidationIssue] = []
+    if license_status != "verified" or not approved_for_ingestion:
+        issues.append(
+            ValidationIssue(
+                check_name="licence_verification_gate",
+                severity="high",
+                details=f"Dataset blocked by licence gate (license_status={license_status!r}, approved_for_ingestion={approved_for_ingestion}).",
+            )
+        )
+        return ValidationOutcome(is_valid=False, status="quarantined", quality_score=0.0, issues=issues)
+    return ValidationOutcome(is_valid=True, status="validated", quality_score=1.0, issues=[])
+
+
+def validate_schema_drift(headers: List[str], required_column_groups: List[Set[str]]) -> ValidationOutcome:
+    """Checks parsed dataset headers against required column synonyms to detect upstream schema drift."""
+    normalized = {h.strip().lower() for h in headers if h}
+    issues: List[ValidationIssue] = []
+    score = 1.0
+    for grp in required_column_groups:
+        if not (normalized & {c.lower() for c in grp}):
+            issues.append(
+                ValidationIssue(
+                    check_name="schema_drift_missing_column",
+                    severity="high",
+                    details=f"Missing required column matching any of {sorted(grp)}.",
+                )
+            )
+            score -= 0.45
     has_high = any(i.severity == "high" for i in issues)
     clamped = max(0.0, round(score, 3))
     is_valid = not has_high and clamped >= 0.6
@@ -348,6 +420,42 @@ def validate_rental_observation(
         issues.append(ValidationIssue("rent_psf_out_of_bounds", "high", f"Rent/sqft {rent_psf} INR outside [5, 2500]."))
         score -= 0.5
 
+    has_high = any(i.severity == "high" for i in issues)
+    clamped = max(0.0, round(score, 3))
+    is_valid = not has_high and clamped >= 0.6
+    return ValidationOutcome(is_valid=is_valid, status="validated" if is_valid else "quarantined", quality_score=clamped, issues=issues)
+
+
+def validate_dataset_licence_gate(license_status: str, approved_for_ingestion: bool) -> ValidationOutcome:
+    """Enforces D2 licence verification gating before ingesting non-fixture external datasets."""
+    issues: List[ValidationIssue] = []
+    if license_status != "verified" or not approved_for_ingestion:
+        issues.append(
+            ValidationIssue(
+                check_name="licence_verification_gate",
+                severity="high",
+                details=f"Dataset blocked by licence gate (license_status={license_status!r}, approved_for_ingestion={approved_for_ingestion}).",
+            )
+        )
+        return ValidationOutcome(is_valid=False, status="quarantined", quality_score=0.0, issues=issues)
+    return ValidationOutcome(is_valid=True, status="validated", quality_score=1.0, issues=[])
+
+
+def validate_schema_drift(headers: List[str], required_column_groups: List[Set[str]]) -> ValidationOutcome:
+    """Checks parsed dataset headers against required column synonyms to detect upstream schema drift."""
+    normalized = {h.strip().lower() for h in headers if h}
+    issues: List[ValidationIssue] = []
+    score = 1.0
+    for grp in required_column_groups:
+        if not (normalized & {c.lower() for c in grp}):
+            issues.append(
+                ValidationIssue(
+                    check_name="schema_drift_missing_column",
+                    severity="high",
+                    details=f"Missing required column matching any of {sorted(grp)}.",
+                )
+            )
+            score -= 0.45
     has_high = any(i.severity == "high" for i in issues)
     clamped = max(0.0, round(score, 3))
     is_valid = not has_high and clamped >= 0.6

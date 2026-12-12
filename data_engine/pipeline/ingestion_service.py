@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.core.logging import redact_secrets
 from backend.app.db.models import (
+    AcquisitionAttempt,
     City,
     DataQualityResult,
     DataSource,
@@ -14,6 +15,7 @@ from backend.app.db.models import (
     IngestionRun,
     MarketIndex,
     NewsArticle,
+    OfficialDataset,
     QuarantinedRecord,
     RentalObservation,
 )
@@ -25,6 +27,7 @@ from data_engine.connectors.indian_sources import (
     RBIDbieConnector,
 )
 from data_engine.pipeline.normalizer import resolve_city_mapping
+from data_engine.pipeline.official_registry import ensure_official_source_and_dataset_registry, is_ingestion_permitted
 from data_engine.pipeline.validator import (
     ValidationIssue,
     validate_cpi_indicator,
@@ -48,12 +51,14 @@ def _quarantine_record(
     source_record_id: Optional[str] = None,
     city_id: Optional[int] = None,
     locality_id: Optional[int] = None,
+    dataset_id: Optional[int] = None,
 ) -> None:
     safe_payload = _json_safe(raw_payload)
     issues_json = [{"check_name": i.check_name, "severity": i.severity, "details": i.details} for i in issues]
     db.add(
         QuarantinedRecord(
             ingestion_run_id=run_id,
+            dataset_id=dataset_id,
             source_id=source_id,
             entity_type=entity_type,
             source_record_id=source_record_id,
@@ -87,6 +92,7 @@ def _ingest_market_indices(
     city_name_to_id: Dict[str, int],
     known_city_ids: set[int],
     origin_tag: str,
+    dataset_id: Optional[int] = None,
 ) -> Dict[str, int]:
     accepted = 0
     quarantined = 0
@@ -106,6 +112,7 @@ def _ingest_market_indices(
                 issues=[ValidationIssue("unmapped_city_name", "high", reason)],
                 raw_payload=rec.get("raw_payload") or rec,
                 source_record_id=f"{rec.get('index_series')}:{rec.get('raw_city')}:{rec.get('period_date')}",
+                dataset_id=dataset_id,
             )
             quarantined += 1
             continue
@@ -132,6 +139,7 @@ def _ingest_market_indices(
                 raw_payload=rec.get("raw_payload") or rec,
                 source_record_id=f"{rec.get('index_series')}:{mapped['city_id']}:{rec.get('period_date')}",
                 city_id=mapped["city_id"],
+                dataset_id=dataset_id,
             )
             quarantined += 1
             continue
@@ -357,23 +365,76 @@ def run_connector_sync(
     is_fixture: bool = False,
 ) -> List[Dict[str, Any]]:
     """
-    Executes registered external/bulk connectors, records IngestionRun + QuarantinedRecord provenance,
-    updates DataSource health honestly without leaking credentials, and enforces synthetic vs official separation.
+    Executes registered external/bulk connectors, enforces D2 licence verification gates on
+    non-fixture production runs, logs IngestionRun + AcquisitionAttempt + QuarantinedRecord
+    provenance, and preserves strict separation between synthetic, fixture, and verified official data.
     """
+    ensure_official_source_and_dataset_registry(db)
     results: List[Dict[str, Any]] = []
     cities = {c.name: c.id for c in db.query(City).all()}
     known_city_ids = set(cities.values())
     now = datetime.now(timezone.utc)
     dir_overrides = data_dirs or {}
 
+    primary_dataset_by_source = {
+        "rbi_dbie": "rbi_dbie_hpi_18_cities",
+        "nhb_residex": "nhb_residex_50_cities",
+        "mospi": "mospi_cpi_housing_urban_combined",
+        "data_gov_in": "data_gov_in_pmay_urban_housing",
+        "up_rera": "state_rera_project_registry",
+        "licensed_listings_api": "licensed_residential_listings_and_rentals",
+    }
+
     for conn in ALL_CONNECTORS:
         ds = db.query(DataSource).filter(DataSource.slug == conn.slug).first()
         if not ds:
             continue
 
+        ds_key = primary_dataset_by_source.get(conn.slug)
+        dataset_row = (
+            db.query(OfficialDataset).filter(OfficialDataset.dataset_key == ds_key).first()
+            if ds_key
+            else None
+        )
+
         run = IngestionRun(source_id=ds.id, status="running", started_at=now)
         db.add(run)
         db.flush()
+
+        # Non-fixture production runs enforce verified licence & ingestion approval gate
+        if not is_fixture and dataset_row and not is_ingestion_permitted(dataset_row):
+            gate_status = "access_restricted" if dataset_row.license_status == "restricted" else "auth_required"
+            gate_msg = (
+                f"Blocked by D2 licence/permission gate (license_status={dataset_row.license_status}, "
+                f"approved_for_ingestion={dataset_row.approved_for_ingestion})."
+            )
+            run.status = gate_status
+            run.error_message = gate_msg
+            run.completed_at = datetime.now(timezone.utc)
+            db.add(
+                AcquisitionAttempt(
+                    dataset_id=dataset_row.id,
+                    source_id=ds.id,
+                    attempted_at=now,
+                    completed_at=run.completed_at,
+                    attempt_mode="licence_gate_check",
+                    status=gate_status,
+                    target_url=dataset_row.dataset_url,
+                    error_summary=gate_msg,
+                )
+            )
+            results.append(
+                {
+                    "source": conn.slug,
+                    "status": gate_status,
+                    "fetched": 0,
+                    "accepted": 0,
+                    "quarantined": 0,
+                    "deduplicated": 0,
+                    "error": gate_msg,
+                }
+            )
+            continue
 
         try:
             if isinstance(conn, (RBIDbieConnector, NHBResidexConnector, MOSPIConnector)):
@@ -388,17 +449,35 @@ def run_connector_sync(
             run.status = "error"
             run.error_message = err_msg
             run.completed_at = datetime.now(timezone.utc)
+            if dataset_row:
+                db.add(
+                    AcquisitionAttempt(
+                        dataset_id=dataset_row.id,
+                        source_id=ds.id,
+                        attempted_at=now,
+                        completed_at=run.completed_at,
+                        attempt_mode="offline_bulk" if dir_overrides.get(conn.slug) else "health_probe",
+                        status="unavailable",
+                        target_url=dataset_row.dataset_url,
+                        error_summary=err_msg[:500],
+                    )
+                )
             results.append({"source": conn.slug, "status": "error", "fetched": 0, "accepted": 0, "quarantined": 0, "deduplicated": 0, "error": err_msg})
             continue
 
-        ds.last_checked_at = res.retrieved_at
-        ds.connection_status = res.connection_status
-        ds.last_error = redact_secrets(res.error_message or "") or None
-        ds.is_configured = res.connection_status in {"connected", "configured_ready"}
+        if not is_fixture:
+            ds.last_checked_at = res.retrieved_at
+            ds.connection_status = res.connection_status
+            ds.last_error = redact_secrets(res.error_message or "") or None
+            ds.is_configured = res.connection_status in {"connected", "configured_ready"}
 
         accepted = 0
         quarantined = 0
         deduped = 0
+        file_checksums = res.metadata.get("file_checksums") or []
+        primary_sha = file_checksums[0].get("sha256") if file_checksums else None
+        primary_file = file_checksums[0].get("file") if file_checksums else None
+        is_dup_checksum = bool(dataset_row and primary_sha and dataset_row.sha256_checksum == primary_sha)
 
         if isinstance(conn, NewsRSSConnector) and res.records:
             for item in res.records:
@@ -429,7 +508,16 @@ def run_connector_sync(
             run.status = "completed"
         elif isinstance(conn, (RBIDbieConnector, NHBResidexConnector)) and res.connection_status == "connected":
             origin = "rbi_dbie_hpi" if isinstance(conn, RBIDbieConnector) else "nhb_residex_bulletin"
-            stats = _ingest_market_indices(db, ds, run, res.records, cities, known_city_ids, origin_tag=origin)
+            stats = _ingest_market_indices(
+                db,
+                ds,
+                run,
+                res.records,
+                cities,
+                known_city_ids,
+                origin_tag=origin,
+                dataset_id=dataset_row.id if dataset_row else None,
+            )
             accepted = stats["accepted"]
             quarantined = stats["quarantined"]
             deduped = stats["deduplicated"]
@@ -460,6 +548,43 @@ def run_connector_sync(
         run.records_quarantined = quarantined
         run.records_deduplicated = deduped
         run.metadata_json = res.metadata
+
+        if dataset_row and not is_fixture:
+            attempt_status = (
+                "approved_for_ingestion"
+                if (run.status == "completed" and accepted > 0 and quarantined == 0)
+                else ("validation_passed" if run.status == "completed" else (
+                    "auth_required" if res.connection_status == "auth_required" else (
+                        "access_restricted" if res.connection_status == "adapter_only" else "unavailable"
+                    )
+                ))
+            )
+            if primary_sha:
+                dataset_row.sha256_checksum = primary_sha
+                dataset_row.local_file_path = primary_file
+                dataset_row.last_retrieved_at = res.retrieved_at
+            dataset_row.acquisition_status = attempt_status
+            db.add(
+                AcquisitionAttempt(
+                    dataset_id=dataset_row.id,
+                    source_id=ds.id,
+                    attempted_at=now,
+                    completed_at=run.completed_at,
+                    attempt_mode="offline_bulk" if file_checksums else "health_probe",
+                    status=attempt_status,
+                    target_url=dataset_row.dataset_url,
+                    local_file_path=primary_file,
+                    sha256_checksum=primary_sha,
+                    is_duplicate_download=is_dup_checksum,
+                    error_summary=run.error_message,
+                    diagnostics_json={
+                        "fetched": len(res.records),
+                        "accepted": accepted,
+                        "quarantined": quarantined,
+                        "deduplicated": deduped,
+                    },
+                )
+            )
 
         results.append(
             {

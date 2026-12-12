@@ -24,6 +24,7 @@ from backend.app.db.models import (
     DataQualityResult,
     DataSource,
     MarketObservation,
+    OfficialDataset,
     PropertyListing,
     QuarantinedRecord,
 )
@@ -35,6 +36,7 @@ from data_engine.connectors.indian_sources import (
     RBIDbieConnector,
     UPReraConnector,
 )
+from data_engine.pipeline.official_registry import ensure_official_source_and_dataset_registry
 from data_engine.pipeline.trust_report import compute_data_trust_and_provenance_report
 from ml_engine.anomaly.detector import run_anomaly_detection
 from ml_engine.reliability.drift import run_drift_alert_scan
@@ -47,6 +49,7 @@ def run_data_source_health_check(db: Session, engine_ctx: Any = None) -> Dict[st
     Never claims a source is live or verified without evidence.
     """
     now = datetime.now(timezone.utc)
+    ensure_official_source_and_dataset_registry(db)
     connectors = {
         c.slug: c
         for c in (
@@ -104,6 +107,7 @@ def run_data_source_health_check(db: Session, engine_ctx: Any = None) -> Dict[st
     db.flush()
     trust = compute_data_trust_and_provenance_report(db)
     freshness = trust.get("freshness_summary", {})
+    datasets = db.query(OfficialDataset).all()
     db.commit()
 
     warnings: List[str] = []
@@ -144,7 +148,14 @@ def run_data_source_health_check(db: Session, engine_ctx: Any = None) -> Dict[st
         "fresh_series_cities": freshness.get("fresh_series_cities", 0),
         "stale_series_cities": freshness.get("stale_series_cities", 0),
         "latest_observation_period": freshness.get("latest_observation_period"),
-        "policy_note": "Offline/credential connector checks only; sources without verified feeds remain marked unverified/adapter_only.",
+        "official_datasets_total": len(datasets),
+        "licence_verified_datasets": sum(1 for d in datasets if d.license_status == "verified"),
+        "approved_for_ingestion_datasets": sum(1 for d in datasets if d.approved_for_ingestion),
+        "checksum_verified_datasets": sum(1 for d in datasets if bool(d.sha256_checksum)),
+        "blocked_or_restricted_datasets": sum(
+            1 for d in datasets if d.acquisition_status in {"auth_required", "access_restricted", "unavailable"}
+        ),
+        "policy_note": "Offline/credential connector & D2 dataset licence checks only; unverified/restricted feeds remain blocked.",
     }
 
 

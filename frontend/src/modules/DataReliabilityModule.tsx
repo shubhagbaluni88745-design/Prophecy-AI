@@ -117,6 +117,10 @@ interface DataHealthResponse {
     expected_cadence_hours?: number;
     freshness_status?: string;
     source_attribution?: string;
+    publisher_organization?: string;
+    source_classification?: string;
+    license_status?: string;
+    permitted_use_notes?: string;
     auth_required: boolean;
     is_configured: boolean;
     robots_respected: boolean;
@@ -148,6 +152,34 @@ interface DataHealthResponse {
   }>;
 }
 
+interface OfficialDatasetItem {
+  id: number;
+  dataset_key: string;
+  title: string;
+  publisher: string;
+  source_classification: string;
+  data_category: string;
+  geographic_resolution: string;
+  temporal_coverage: string;
+  license_name: string;
+  license_status: string;
+  approved_for_ingestion: boolean;
+  acquisition_status: string;
+  publication_date: string | null;
+  last_retrieved_at: string | null;
+  sha256_checksum: string | null;
+  record_count: number;
+  covered_geo_count: number;
+  known_limitations: string;
+}
+
+interface OfficialDatasetsResponse {
+  total_datasets: number;
+  approved_for_ingestion_count: number;
+  licence_verified_count: number;
+  datasets: OfficialDatasetItem[];
+}
+
 function verTone(status?: string): "emerald" | "amber" | "teal" | "slate" {
   if (status === "verified_official") return "emerald";
   if (status === "synthetic_baseline") return "amber";
@@ -164,6 +196,7 @@ function connTone(status: string): "emerald" | "amber" | "rose" | "slate" {
 
 export const DataReliabilityModule: React.FC<{ user: AuthUser | null }> = ({ user }) => {
   const [data, setData] = useState<DataHealthResponse | null>(null);
+  const [officialDatasets, setOfficialDatasets] = useState<OfficialDatasetsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
@@ -176,8 +209,14 @@ export const DataReliabilityModule: React.FC<{ user: AuthUser | null }> = ({ use
     setLoading(true);
     setError(null);
     try {
-      const res = await apiFetch<DataHealthResponse>("/system/data-health");
+      const [res, dsRes] = await Promise.all([
+        apiFetch<DataHealthResponse>("/system/data-health"),
+        apiFetch<OfficialDatasetsResponse>("/system/official-datasets").catch(() => null),
+      ]);
       setData(res);
+      if (dsRes && Array.isArray(dsRes.datasets)) {
+        setOfficialDatasets(dsRes);
+      }
     } catch (e) {
       setError((e as Error).message || "Failed to load Data Trust & Provenance telemetry.");
     } finally {
@@ -409,8 +448,9 @@ export const DataReliabilityModule: React.FC<{ user: AuthUser | null }> = ({ use
             <thead className="text-slate-400 border-b border-slate-800">
               <tr>
                 <th className="py-2 pr-3">Source &amp; Attribution</th>
+                <th className="py-2 pr-3">Classification</th>
                 <th className="py-2 pr-3">Connector Status</th>
-                <th className="py-2 pr-3">Verification</th>
+                <th className="py-2 pr-3">Licence / Verification</th>
                 <th className="py-2 pr-3">Freshness</th>
                 <th className="py-2 pr-3">Last Success</th>
                 <th className="py-2">Licensing / Diagnostics</th>
@@ -421,16 +461,24 @@ export const DataReliabilityModule: React.FC<{ user: AuthUser | null }> = ({ use
                 <tr key={s.id}>
                   <td className="py-2.5 pr-3">
                     <div className="font-medium text-slate-200">{s.name}</div>
-                    <div className="text-[11px] text-slate-400">{s.source_attribution || s.category}</div>
+                    <div className="text-[11px] text-slate-400">
+                      {s.publisher_organization || s.source_attribution || s.category}
+                    </div>
+                  </td>
+                  <td className="py-2.5 pr-3 text-[11px] font-mono text-slate-300">
+                    {(s.source_classification || "unknown").replace(/_/g, " ")}
                   </td>
                   <td className="py-2.5 pr-3">
                     <Badge label={s.connection_status.toUpperCase()} tone={connTone(s.connection_status)} />
                   </td>
-                  <td className="py-2.5 pr-3">
+                  <td className="py-2.5 pr-3 space-y-1">
                     <Badge
                       label={(s.verification_status || "unverified").toUpperCase()}
                       tone={verTone(s.verification_status)}
                     />
+                    <div className="text-[10px] font-mono text-slate-400">
+                      licence: {(s.license_status || "unverified").toUpperCase()}
+                    </div>
                   </td>
                   <td className="py-2.5 pr-3 font-mono text-[11px] text-slate-300">
                     {(s.freshness_status || "unknown").replace(/_/g, " ")}
@@ -447,6 +495,93 @@ export const DataReliabilityModule: React.FC<{ user: AuthUser | null }> = ({ use
           </table>
         </div>
       </div>
+
+      {/* D2 Official Dataset Acquisition & Licence Registry */}
+      {officialDatasets && officialDatasets.datasets.length > 0 && (
+        <div className="bg-navy-900 border border-slate-800 rounded-lg p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-100">
+                Official Indian Dataset Acquisition &amp; Licence Registry
+              </h2>
+              <p className="text-[11px] text-slate-400">
+                Dataset-level publisher provenance, licence verification gate, SHA-256 verification, and honest acquisition status across India
+              </p>
+            </div>
+            <div className="flex items-center gap-2 text-[11px] font-mono text-slate-300">
+              <span className="px-2 py-0.5 rounded bg-navy-950 border border-slate-700">
+                Total: {officialDatasets.total_datasets}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-emerald-950/60 border border-emerald-700/60 text-emerald-300">
+                Licence Verified: {officialDatasets.licence_verified_count}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-teal-950/60 border border-teal-700/60 text-teal-300">
+                Approved: {officialDatasets.approved_for_ingestion_count}
+              </span>
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th className="py-2 pr-3">Dataset &amp; Publisher</th>
+                  <th className="py-2 pr-3">Resolution</th>
+                  <th className="py-2 pr-3">Licence Gate</th>
+                  <th className="py-2 pr-3">Acquisition Status</th>
+                  <th className="py-2 pr-3 text-right">Records / Geo</th>
+                  <th className="py-2">Checksum &amp; Limitations</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {officialDatasets.datasets.map((d) => (
+                  <tr key={d.id}>
+                    <td className="py-2.5 pr-3">
+                      <div className="font-medium text-slate-200">{d.title}</div>
+                      <div className="text-[11px] text-slate-400">
+                        {d.publisher} • <span className="font-mono">{d.data_category}</span>
+                      </div>
+                    </td>
+                    <td className="py-2.5 pr-3 font-mono text-[11px] text-slate-300">
+                      {d.geographic_resolution}
+                    </td>
+                    <td className="py-2.5 pr-3">
+                      <Badge
+                        label={d.approved_for_ingestion ? `${d.license_status.toUpperCase()} / OK` : d.license_status.toUpperCase()}
+                        tone={d.license_status === "verified" && d.approved_for_ingestion ? "emerald" : "amber"}
+                      />
+                    </td>
+                    <td className="py-2.5 pr-3">
+                      <Badge
+                        label={d.acquisition_status.replace(/_/g, " ").toUpperCase()}
+                        tone={
+                          d.acquisition_status === "approved_for_ingestion" || d.acquisition_status === "validation_passed"
+                            ? "emerald"
+                            : d.acquisition_status === "quarantined"
+                            ? "rose"
+                            : "amber"
+                        }
+                      />
+                    </td>
+                    <td className="py-2.5 pr-3 text-right font-mono text-slate-300">
+                      {d.record_count} / {d.covered_geo_count}
+                    </td>
+                    <td className="py-2.5 text-[11px] text-slate-400">
+                      {d.sha256_checksum ? (
+                        <div className="font-mono text-teal-300">
+                          sha256:{d.sha256_checksum.slice(0, 16)}...
+                        </div>
+                      ) : (
+                        <div className="font-mono text-slate-500">no downloaded artifact</div>
+                      )}
+                      <div>{d.known_limitations}</div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* City & Locality Coverage Matrix */}
       <div className="bg-navy-900 border border-slate-800 rounded-lg p-4 space-y-3">

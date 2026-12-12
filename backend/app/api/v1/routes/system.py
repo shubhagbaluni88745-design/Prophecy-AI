@@ -8,11 +8,13 @@ from sqlalchemy.orm import Session
 from backend.app.api.deps import record_audit_log, require_roles
 from backend.app.core.config import get_settings
 from backend.app.db.models import (
+    AcquisitionAttempt,
     AuditLog,
     DataQualityResult,
     DataSource,
     IngestionRun,
     MarketObservation,
+    OfficialDataset,
     PropertyListing,
     QuarantinedRecord,
     Transaction,
@@ -22,6 +24,11 @@ from backend.app.db.session import get_db
 from backend.app.schemas.api import AnomalyStatusUpdate
 from data_engine.geography.inventory import build_location_inventory, export_missing_data_csv
 from data_engine.pipeline.ingestion_service import run_connector_sync
+from data_engine.pipeline.official_registry import (
+    attempt_lawful_dataset_acquisition,
+    compute_geographic_coverage_matrix,
+    ensure_official_source_and_dataset_registry,
+)
 from data_engine.pipeline.trust_report import compute_data_trust_and_provenance_report
 from ml_engine.anomaly.detector import run_anomaly_detection
 from ml_engine.reliability.drift import (
@@ -257,3 +264,128 @@ def get_location_inventory(
             headers={"Content-Disposition": "attachment; filename=prophecy_missing_data_report.csv"},
         )
     return report
+
+
+@router.get("/official-datasets")
+def get_official_datasets(
+    source_classification: Optional[str] = Query(default=None),
+    license_status: Optional[str] = Query(default=None),
+    acquisition_status: Optional[str] = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    ensure_official_source_and_dataset_registry(db)
+    q = db.query(OfficialDataset).order_by(OfficialDataset.id.asc())
+    if source_classification:
+        q = q.filter(OfficialDataset.source_classification == source_classification)
+    if license_status:
+        q = q.filter(OfficialDataset.license_status == license_status)
+    if acquisition_status:
+        q = q.filter(OfficialDataset.acquisition_status == acquisition_status)
+    datasets = q.all()
+    attempts = (
+        db.query(AcquisitionAttempt)
+        .order_by(desc(AcquisitionAttempt.attempted_at))
+        .limit(25)
+        .all()
+    )
+    ds_map = {d.id: d.dataset_key for d in db.query(OfficialDataset).all()}
+    return {
+        "total_datasets": len(datasets),
+        "approved_for_ingestion_count": sum(1 for d in datasets if d.approved_for_ingestion),
+        "licence_verified_count": sum(1 for d in datasets if d.license_status == "verified"),
+        "datasets": [
+            {
+                "id": d.id,
+                "dataset_key": d.dataset_key,
+                "source_id": d.source_id,
+                "title": d.title,
+                "publisher": d.publisher,
+                "source_classification": d.source_classification,
+                "dataset_url": d.dataset_url,
+                "resource_identifier": d.resource_identifier,
+                "data_category": d.data_category,
+                "geographic_resolution": d.geographic_resolution,
+                "temporal_coverage": d.temporal_coverage,
+                "update_frequency": d.update_frequency,
+                "access_method": d.access_method,
+                "available_formats": d.available_formats_json,
+                "license_name": d.license_name,
+                "license_status": d.license_status,
+                "permitted_use": d.permitted_use,
+                "attribution_text": d.attribution_text,
+                "approved_for_ingestion": bool(d.approved_for_ingestion),
+                "acquisition_status": d.acquisition_status,
+                "publication_date": d.publication_date.isoformat() if d.publication_date else None,
+                "last_retrieved_at": d.last_retrieved_at.isoformat() if d.last_retrieved_at else None,
+                "last_verified_at": d.last_verified_at.isoformat() if d.last_verified_at else None,
+                "sha256_checksum": d.sha256_checksum,
+                "local_file_path": d.local_file_path,
+                "file_size_bytes": d.file_size_bytes,
+                "record_count": d.record_count,
+                "covered_geo_count": d.covered_geo_count,
+                "known_limitations": d.known_limitations,
+            }
+            for d in datasets
+        ],
+        "recent_attempts": [
+            {
+                "id": a.id,
+                "dataset_id": a.dataset_id,
+                "dataset_key": ds_map.get(a.dataset_id),
+                "attempt_mode": a.attempt_mode,
+                "status": a.status,
+                "http_status_code": a.http_status_code,
+                "sha256_checksum": a.sha256_checksum,
+                "is_duplicate_download": bool(a.is_duplicate_download),
+                "error_summary": a.error_summary,
+                "attempted_at": a.attempted_at.isoformat() if a.attempted_at else None,
+            }
+            for a in attempts
+        ],
+    }
+
+
+@router.post("/official-datasets/acquire")
+def trigger_official_dataset_acquisition(
+    request: Request,
+    dataset_key: str = Query(..., min_length=2, max_length=100),
+    probe_live_url: bool = Query(default=False),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("analyst", "admin")),
+):
+    try:
+        outcome = attempt_lawful_dataset_acquisition(
+            db,
+            dataset_key=dataset_key,
+            probe_live_url=probe_live_url,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    record_audit_log(
+        db,
+        request,
+        action="official_dataset_acquire",
+        resource="/system/official-datasets/acquire",
+        user=current_user,
+        details=f"dataset={dataset_key}, status={outcome.get('status')}, probe={probe_live_url}",
+    )
+    return outcome
+
+
+@router.get("/geographic-coverage")
+def get_geographic_coverage(
+    state_id: Optional[int] = Query(default=None, ge=1),
+    coverage_status: Optional[str] = Query(default=None),
+    search: Optional[str] = Query(default=None, max_length=80),
+    db: Session = Depends(get_db),
+):
+    report = compute_geographic_coverage_matrix(db)
+    rows = report["cities"]
+    if state_id is not None:
+        rows = [r for r in rows if r["state_id"] == state_id]
+    if coverage_status:
+        rows = [r for r in rows if r["coverage_classification"] == coverage_status]
+    if search and search.strip():
+        q = search.strip().lower()
+        rows = [r for r in rows if q in r["city_name"].lower() or q in r["state_name"].lower()]
+    return {"summary": report["summary"], "filtered_count": len(rows), "cities": rows}

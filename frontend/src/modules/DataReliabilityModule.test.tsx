@@ -197,4 +197,52 @@ describe("DataReliabilityModule Phase 1", () => {
       expect(screen.getByRole("button", { name: /Retry/i })).toBeInTheDocument();
     });
   });
+
+  it("renders D2 Official Indian Dataset Acquisition & Licence Registry table", async () => {
+    const mockDatasets = {
+      total_datasets: 2,
+      approved_for_ingestion_count: 1,
+      licence_verified_count: 1,
+      datasets: [
+        {
+          id: 1,
+          dataset_key: "rbi_hpi_all_india_quarterly",
+          title: "RBI Quarterly All-India House Price Index (Base 2022-23 = 100)",
+          publisher: "Reserve Bank of India (RBI)",
+          source_classification: "official_regulator",
+          data_category: "official_price_index",
+          geographic_resolution: "national",
+          temporal_coverage: "Q2:2025-26 to Q2:2026-27",
+          license_name: "RBI Copyright Policy",
+          license_status: "verified",
+          approved_for_ingestion: true,
+          acquisition_status: "approved_for_ingestion",
+          publication_date: "2026-11-30",
+          last_retrieved_at: "2026-12-12T09:00:00Z",
+          sha256_checksum: "abcdef1234567890abcdef1234567890",
+          record_count: 4,
+          covered_geo_count: 1,
+          known_limitations: "National aggregate index only.",
+        },
+      ],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (String(url).includes("/system/official-datasets")) {
+          return Promise.resolve({ ok: true, json: async () => mockDatasets } as Response);
+        }
+        return Promise.resolve({ ok: true, json: async () => mockDataHealth } as Response);
+      })
+    );
+
+    render(<DataReliabilityModule user={mockAdmin} />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Official Indian Dataset Acquisition & Licence Registry/i)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/RBI Quarterly All-India House Price Index/i)).toBeInTheDocument();
+    expect(screen.getByText(/sha256:abcdef1234567890/i)).toBeInTheDocument();
+  });
 });

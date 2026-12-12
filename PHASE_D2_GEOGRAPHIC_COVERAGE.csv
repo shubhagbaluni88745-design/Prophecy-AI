@@ -1,0 +1,90 @@
+city_id,city_name,state_id,state_name,region,rbi_hpi_covered,nhb_residex_covered,smart_city_covered,state_census_2011_available,localities_count,official_city_index_rows,official_infra_projects,verified_listings,verified_transactions,verified_market_observations,verified_rentals,synthetic_market_observations,coverage_classification
+75,Agartala,30,Tripura,North-East,False,False,True,True,0,0,0,0,0,0,0,0,geographic_only
+78,Agra,2,Uttar Pradesh,North,False,False,True,True,0,0,1,0,0,0,0,0,official_reference_only
+16,Ahmedabad,10,Gujarat,West,True,True,True,True,0,0,1,0,0,0,0,0,official_reference_only
+61,Aizawl,26,Mizoram,North-East,False,False,True,True,0,0,0,0,0,0,0,0,geographic_only
+34,Amaravati,15,Andhra Pradesh,South,False,False,True,False,0,0,0,0,0,0,0,0,geographic_only
+65,Amritsar,28,Punjab,North,False,False,True,True,0,0,0,0,0,0,0,0,geographic_only
+81,Asansol,9,West Bengal,East,False,False,False,True,0,0,0,0,0,0,0,0,geographic_only
+8,Bengaluru,5,Karnataka,South,True,True,True,True,1,0,1,0,0,0,0,32,official_reference_plus_synthetic_demo
+42,Bhilai,20,Chhattisgarh,Central,False,False,False,True,0,0,0,0,0,0,0,0,geographic_only
+20,Bhopal,12,Madhya Pradesh,Central,False,True,True,True,0,0,1,0,0,0,0,0,official_reference_only
+24,Bhubaneswar,14,Odisha,East,False,True,True,True,0,0,0,0,0,0,0,0,geographic_only
+41,Bilaspur,20,Chhattisgarh,Central,False,False,True,True,0,0,0,0,0,0,0,0,geographic_only
+18,Chandigarh,11,Chandigarh,North,True,True,True,True,0,0,0,0,0,0,0,0,geographic_only
+10,Chennai,7,Tamil Nadu,South,True,True,True,True,0,0,1,0,0,0,0,0,official_reference_only
+57,Chhatrapati Sambhajinagar,4,Maharashtra,West,False,False,True,True,0,0,0,0,0,0,0,0,geographic_only
+22,Coimbatore,7,Tamil Nadu,South,False,True,True,True,0,0,0,0,0,0,0,0,geographic_only
+84,Daman,32,Dadra and Nagar Haveli and Daman and Diu,West,False,False,False,True,0,0,0,0,0,0,0,0,geographic_only
+26,Dehradun,16,Uttarakhand,North,False,True,True,True,0,0,0,0,0,0,0,0,geographic_only
+1,Delhi,1,Delhi (NCT),North,True,True,True,True,5,0,1,0,0,0,0,840,official_reference_plus_synthetic_demo
+82,Durgapur,9,West Bengal,East,False,False,False,True,0,0,0,0,0,0,0,0,geographic_only
+13,Faridabad,3,Haryana,North,False,True,True,True,0,0,0,0,0,0,0,0,geographic_only
+46,Gandhinagar,10,Gujarat,West,False,True,True,True,0,0,0,0,0,0,0,0,geographic_only
+70,Gangtok,29,Sikkim,North-East,False,False,True,True,0,0,0,0,0,0,0,0,geographic_only
+4,Ghaziabad,2,Uttar Pradesh,North,True,True,False,True,3,0,1,0,0,0,0,504,official_reference_plus_synthetic_demo
+3,Greater Noida,2,Uttar Pradesh,North,True,True,False,True,3,0,1,0,0,0,0,504,official_reference_plus_synthetic_demo
+5,Gurugram,3,Haryana,North,False,True,False,True,4,0,2,0,0,0,0,672,official_reference_plus_synthetic_demo
+38,Guwahati,18,Assam,North-East,False,True,True,True,0,0,0,0,0,0,0,0,geographic_only
+56,Gwalior,12,Madhya Pradesh,Central,False,False,True,True,0,0,0,0,0,0,0,0,geographic_only
+33,Howrah,9,West Bengal,East,False,True,False,True,0,0,0,0,0,0,0,0,geographic_only
+51,Hubballi-Dharwad,5,Karnataka,South,False,False,True,True,0,0,0,0,0,0,0,0,geographic_only
+9,Hyderabad,6,Telangana,South,True,True,True,False,0,0,1,0,0,0,0,0,official_reference_only
+59,Imphal,24,Manipur,North-East,False,False,True,True,0,0,0,0,0,0,0,0,geographic_only
+19,Indore,12,Madhya Pradesh,Central,False,True,True,True,0,0,1,0,0,0,0,0,official_reference_only
+37,Itanagar,17,Arunachal Pradesh,North-East,False,False,False,True,0,0,0,0,0,0,0,0,geographic_only
+55,Jabalpur,12,Madhya Pradesh,Central,False,False,True,True,0,0,0,0,0,0,0,0,geographic_only
+11,Jaipur,8,Rajasthan,North,True,True,True,True,0,0,1,0,0,0,0,0,official_reference_only
+66,Jalandhar,28,Punjab,North,False,False,True,True,0,0,0,0,0,0,0,0,geographic_only
+86,Jammu,33,Jammu and Kashmir,North,False,False,True,False,0,0,0,0,0,0,0,0,geographic_only
+67,Jodhpur,8,Rajasthan,North,False,False,False,True,0,0,0,0,0,0,0,0,geographic_only
+31,Kalyan-Dombivli,4,Maharashtra,West,False,True,True,True,0,0,0,0,0,0,0,0,geographic_only
+76,Kanpur,2,Uttar Pradesh,North,True,True,True,True,0,0,1,0,0,0,0,0,official_reference_only
+88,Kavaratti,35,Lakshadweep,Islands,False,False,True,True,0,0,0,0,0,0,0,0,geographic_only
+23,Kochi,13,Kerala,South,True,True,True,True,0,0,1,0,0,0,0,0,official_reference_only
+62,Kohima,27,Nagaland,North-East,False,False,True,True,0,0,0,0,0,0,0,0,geographic_only
+15,Kolkata,9,West Bengal,East,True,True,False,True,0,0,1,0,0,0,0,0,official_reference_only
+68,Kota,8,Rajasthan,North,False,False,True,True,0,0,0,0,0,0,0,0,geographic_only
+53,Kozhikode,13,Kerala,South,False,False,False,True,0,0,0,0,0,0,0,0,geographic_only
+87,Leh,34,Ladakh,North,False,False,False,False,0,0,0,0,0,0,0,0,geographic_only
+12,Lucknow,2,Uttar Pradesh,North,True,True,True,True,0,0,1,0,0,0,0,0,official_reference_only
+64,Ludhiana,28,Punjab,North,False,True,True,True,0,0,0,0,0,0,0,0,geographic_only
+71,Madurai,7,Tamil Nadu,South,False,False,True,True,0,0,0,0,0,0,0,0,geographic_only
+50,Mangaluru,5,Karnataka,South,False,False,True,True,0,0,0,0,0,0,0,0,geographic_only
+14,Meerut,2,Uttar Pradesh,North,False,True,False,True,0,0,0,0,0,0,0,0,geographic_only
+6,Mumbai,4,Maharashtra,West,True,True,True,True,2,0,1,0,0,0,0,64,official_reference_plus_synthetic_demo
+49,Mysuru,5,Karnataka,South,False,False,False,True,0,0,0,0,0,0,0,0,geographic_only
+21,Nagpur,4,Maharashtra,West,True,True,True,True,0,0,1,0,0,0,0,0,official_reference_only
+27,Nashik,4,Maharashtra,West,False,True,True,True,0,0,0,0,0,0,0,0,geographic_only
+29,Navi Mumbai,4,Maharashtra,West,False,True,False,True,0,0,1,0,0,0,0,0,official_reference_only
+2,Noida,2,Uttar Pradesh,North,True,True,False,True,4,0,1,0,0,0,0,672,official_reference_plus_synthetic_demo
+43,Panaji,21,Goa,West,False,False,True,True,0,0,0,0,0,0,0,0,geographic_only
+39,Patna,19,Bihar,East,False,True,True,True,0,0,1,0,0,0,0,0,official_reference_only
+30,Pimpri-Chinchwad,4,Maharashtra,West,False,True,True,True,0,0,0,0,0,0,0,0,geographic_only
+79,Prayagraj,2,Uttar Pradesh,North,False,False,True,True,0,0,0,0,0,0,0,0,geographic_only
+89,Puducherry,36,Puducherry,South,False,False,True,True,0,0,0,0,0,0,0,0,geographic_only
+7,Pune,4,Maharashtra,West,True,True,True,True,1,0,1,0,0,0,0,32,official_reference_plus_synthetic_demo
+40,Raipur,20,Chhattisgarh,Central,False,True,True,True,0,0,0,0,0,0,0,0,geographic_only
+45,Rajkot,10,Gujarat,West,False,True,True,True,0,0,0,0,0,0,0,0,geographic_only
+48,Ranchi,23,Jharkhand,East,False,True,True,True,0,0,0,0,0,0,0,0,geographic_only
+63,Rourkela,14,Odisha,East,False,False,True,True,0,0,0,0,0,0,0,0,geographic_only
+73,Salem,7,Tamil Nadu,South,False,False,True,True,0,0,0,0,0,0,0,0,geographic_only
+60,Shillong,25,Meghalaya,North-East,False,False,True,True,0,0,0,0,0,0,0,0,geographic_only
+47,Shimla,22,Himachal Pradesh,North,False,False,True,True,0,0,0,0,0,0,0,0,geographic_only
+80,Siliguri,9,West Bengal,East,False,False,False,True,0,0,0,0,0,0,0,0,geographic_only
+58,Solapur,4,Maharashtra,West,False,False,True,True,0,0,0,0,0,0,0,0,geographic_only
+83,Sri Vijaya Puram,31,Andaman and Nicobar Islands,Islands,False,False,True,True,0,0,0,0,0,0,0,0,geographic_only
+85,Srinagar,33,Jammu and Kashmir,North,False,False,True,False,0,0,0,0,0,0,0,0,geographic_only
+17,Surat,10,Gujarat,West,False,True,True,True,0,0,0,0,0,0,0,0,geographic_only
+28,Thane,4,Maharashtra,West,True,True,True,True,0,0,0,0,0,0,0,0,geographic_only
+52,Thiruvananthapuram,13,Kerala,South,True,True,True,True,0,0,0,0,0,0,0,0,geographic_only
+54,Thrissur,13,Kerala,South,False,False,False,True,0,0,0,0,0,0,0,0,geographic_only
+72,Tiruchirappalli,7,Tamil Nadu,South,False,False,True,True,0,0,0,0,0,0,0,0,geographic_only
+36,Tirupati,15,Andhra Pradesh,South,False,False,True,False,0,0,0,0,0,0,0,0,geographic_only
+74,Tiruppur,7,Tamil Nadu,South,False,False,True,True,0,0,0,0,0,0,0,0,geographic_only
+69,Udaipur,8,Rajasthan,North,False,False,True,True,0,0,0,0,0,0,0,0,geographic_only
+44,Vadodara,10,Gujarat,West,False,True,True,True,0,0,0,0,0,0,0,0,geographic_only
+77,Varanasi,2,Uttar Pradesh,North,False,True,True,True,0,0,0,0,0,0,0,0,geographic_only
+32,Vasai-Virar,4,Maharashtra,West,False,False,False,True,0,0,0,0,0,0,0,0,geographic_only
+35,Vijayawada,15,Andhra Pradesh,South,False,True,False,False,0,0,0,0,0,0,0,0,geographic_only
+25,Visakhapatnam,15,Andhra Pradesh,South,False,True,True,False,0,0,0,0,0,0,0,0,geographic_only

@@ -5,6 +5,7 @@ for RBI DBIE HPI, NHB RESIDEX, and MoSPI CPI Housing bulk files.
 
 import csv
 import hashlib
+import json
 import xml.etree.ElementTree as ET
 import zipfile
 from datetime import date
@@ -86,7 +87,34 @@ def read_xlsx_rows(path: Path) -> List[Dict[str, str]]:
     return out
 
 
-def read_tabular_file(path: Path) -> List[Dict[str, str]]:
+def read_json_rows(path: Path) -> List[Dict[str, Any]]:
+    """Reads official JSON datasets supporting list-of-dicts or `{records|data|rows: [...]}` wrappers."""
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(payload, list):
+        return [dict(r) for r in payload if isinstance(r, dict)]
+    if isinstance(payload, dict):
+        for key in ("records", "data", "rows", "items", "series"):
+            if isinstance(payload.get(key), list):
+                return [dict(r) for r in payload[key] if isinstance(r, dict)]
+    raise ValueError(f"Unsupported JSON tabular structure in {path.name}")
+
+
+def read_xml_rows(path: Path) -> List[Dict[str, str]]:
+    """Reads simple flat XML row collections (`<root><row|record|item>...</row></root>`)."""
+    tree = ET.parse(path)
+    root = tree.getroot()
+    rows: List[Dict[str, str]] = []
+    for child in root:
+        row: Dict[str, str] = {}
+        for elem in child:
+            tag = elem.tag.split("}")[-1].strip()
+            row[tag] = (elem.text or "").strip()
+        if row:
+            rows.append(row)
+    return rows
+
+
+def read_tabular_file(path: Path) -> List[Dict[str, Any]]:
     suffix = path.suffix.lower()
     if suffix == ".csv":
         with path.open("r", encoding="utf-8-sig", newline="") as fh:
@@ -94,7 +122,11 @@ def read_tabular_file(path: Path) -> List[Dict[str, str]]:
             return [{(k or "").strip(): (v or "").strip() for k, v in row.items() if k} for row in reader]
     if suffix == ".xlsx":
         return read_xlsx_rows(path)
-    raise ValueError(f"Unsupported spreadsheet format: {path.suffix}")
+    if suffix == ".json":
+        return read_json_rows(path)
+    if suffix == ".xml":
+        return read_xml_rows(path)
+    raise ValueError(f"Unsupported dataset file format: {path.suffix}")
 
 
 def _lower_key_map(row: Dict[str, Any]) -> Dict[str, Any]:

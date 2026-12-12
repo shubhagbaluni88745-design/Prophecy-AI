@@ -41,6 +41,7 @@ from backend.app.db.models import (
     DataSource,
     ModelRegistry,
     Notification,
+    OfficialDataset,
     QuarantinedRecord,
 )
 from data_engine.pipeline.trust_report import compute_data_trust_and_provenance_report
@@ -344,6 +345,7 @@ def tool_get_workflow_execution_details(
 
 def tool_get_data_source_health(db: Session) -> Dict[str, Any]:
     sources = db.query(DataSource).order_by(DataSource.id.asc()).all()
+    datasets = db.query(OfficialDataset).order_by(OfficialDataset.id.asc()).all()
     trust = compute_data_trust_and_provenance_report(db)
     verified_live = [
         s.slug for s in sources if s.connection_status == "connected" and s.verification_status == "verified_official"
@@ -356,11 +358,14 @@ def tool_get_data_source_health(db: Session) -> Dict[str, Any]:
             "verified_live_sources": verified_live,
             "verified_live_count": len(verified_live),
             "freshness_summary": trust.get("freshness_summary", {}),
+            "official_datasets_summary": trust.get("official_datasets_summary", {}),
             "sources": [
                 {
                     "slug": s.slug,
                     "name": s.name,
                     "category": s.category,
+                    "source_classification": getattr(s, "source_classification", "unknown"),
+                    "license_status": getattr(s, "license_status", "unverified"),
                     "connection_status": s.connection_status,
                     "verification_status": s.verification_status,
                     "last_checked_at": s.last_checked_at.isoformat() if s.last_checked_at else None,
@@ -368,6 +373,21 @@ def tool_get_data_source_health(db: Session) -> Dict[str, Any]:
                     "last_error": _safe_str(s.last_error, 240),
                 }
                 for s in sources
+            ],
+            "official_datasets": [
+                {
+                    "dataset_key": d.dataset_key,
+                    "publisher": d.publisher,
+                    "data_category": d.data_category,
+                    "geographic_resolution": d.geographic_resolution,
+                    "license_status": d.license_status,
+                    "approved_for_ingestion": bool(d.approved_for_ingestion),
+                    "acquisition_status": d.acquisition_status,
+                    "record_count": d.record_count,
+                    "covered_geo_count": d.covered_geo_count,
+                    "known_limitations": _safe_str(d.known_limitations, 200),
+                }
+                for d in datasets
             ],
         }
     )
@@ -397,8 +417,8 @@ def tool_get_quarantine_summary(db: Session) -> Dict[str, Any]:
                 {
                     "id": q.id,
                     "entity_type": q.entity_type,
-                    "reason": _safe_str(q.quarantine_reason, 200),
-                    "created_at": q.created_at.isoformat() if q.created_at else None,
+                    "reason": _safe_str(q.rejection_reason, 200),
+                    "created_at": q.quarantined_at.isoformat() if q.quarantined_at else None,
                 }
                 for q in recent_q
             ],

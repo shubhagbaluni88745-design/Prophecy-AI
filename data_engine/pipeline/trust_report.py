@@ -16,6 +16,7 @@ from backend.app.db.models import (
     MarketObservation,
     ModelRegistry,
     NewsArticle,
+    OfficialDataset,
     Prediction,
     PropertyListing,
     QuarantinedRecord,
@@ -424,6 +425,10 @@ def compute_data_trust_and_provenance_report(db: Session) -> Dict[str, Any]:
                 "expected_cadence_hours": cadence_h,
                 "freshness_status": src_freshness,
                 "source_attribution": s.source_attribution or s.name,
+                "publisher_organization": getattr(s, "publisher_organization", "") or s.name,
+                "source_classification": getattr(s, "source_classification", "unknown"),
+                "license_status": getattr(s, "license_status", "unverified"),
+                "permitted_use_notes": getattr(s, "permitted_use_notes", "") or "",
                 "auth_required": s.auth_required,
                 "is_configured": s.is_configured,
                 "robots_respected": s.robots_respected,
@@ -558,8 +563,21 @@ def compute_data_trust_and_provenance_report(db: Session) -> Dict[str, Any]:
         },
     ]
 
+    ds_rows = db.query(OfficialDataset).all()
+    by_acq: Dict[str, int] = {}
+    by_lic: Dict[str, int] = {}
+    for d in ds_rows:
+        by_acq[d.acquisition_status] = by_acq.get(d.acquisition_status, 0) + 1
+        by_lic[d.license_status] = by_lic.get(d.license_status, 0) + 1
+
     return {
         "evaluated_at": now.isoformat(),
+        "official_datasets_summary": {
+            "total_datasets": len(ds_rows),
+            "approved_for_ingestion": sum(1 for d in ds_rows if d.approved_for_ingestion),
+            "by_acquisition_status": by_acq,
+            "by_license_status": by_lic,
+        },
         "inventory": {
             "total_listings": total_listings,
             "synthetic_listings": synth_listings,
