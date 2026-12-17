@@ -49,7 +49,8 @@ def run_data_source_health_check(db: Session, engine_ctx: Any = None) -> Dict[st
     Never claims a source is live or verified without evidence.
     """
     now = datetime.now(timezone.utc)
-    ensure_official_source_and_dataset_registry(db)
+    if db.query(DataSource).count() > 0:
+        ensure_official_source_and_dataset_registry(db)
     connectors = {
         c.slug: c
         for c in (
