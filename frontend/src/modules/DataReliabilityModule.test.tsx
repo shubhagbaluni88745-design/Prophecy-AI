@@ -286,5 +286,6 @@ describe("DataReliabilityModule Phase 1", () => {
     expect(screen.getByText(/Verified Market Cities: 0\/89/i)).toBeInTheDocument();
     expect(screen.getByText(/Training Ready: 0\/89/i)).toBeInTheDocument();
     expect(screen.getByText(/DATA_GOV_IN_API_KEY: MISSING/i)).toBeInTheDocument();
+    expect(screen.getByText(/Manual Official Import Staging:/i)).toBeInTheDocument();
   });
 });

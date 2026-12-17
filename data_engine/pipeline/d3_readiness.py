@@ -413,11 +413,35 @@ def run_controlled_backfill(db: Session, req: BackfillRequest) -> Dict[str, Any]
 
     sha = file_sha256(target_file)
     raw_rows = read_tabular_file(target_file)
+    if not raw_rows:
+        run.status = "no_relevant_records"
+        run.records_fetched = 0
+        run.completed_at = _utcnow()
+        run.metadata_json = {**(run.metadata_json or {}), "checksum": sha, "file_name": target_file.name, "final_status": "no_relevant_records"}
+        db.commit()
+        return {
+            "run_id": run.id,
+            "dataset_key": req.dataset_key,
+            "status": "no_relevant_records",
+            "checksum": sha,
+            "fetched": 0,
+            "accepted": 0,
+            "rejected": 0,
+            "deduplicated": 0,
+            "quarantined": 0,
+            "conflicting": 0,
+            "cursor_offset": resume_offset,
+            "error": f"Source file '{target_file.name}' contained zero data rows.",
+        }
+
     headers = list(raw_rows[0].keys()) if raw_rows else []
 
     # Check schema drift for tabular index / CPI sources
-    if ds_row.data_category == "official_price_index":
-        drift = validate_schema_drift(headers, [{"quarter", "period_date", "period", "date"}])
+    if ds_row.data_category in {"official_price_index", "cpi_housing_macro"}:
+        required_cols = [{"quarter", "period_date", "period", "date", "month"}]
+        if ds_row.data_category == "cpi_housing_macro":
+            required_cols.append({"value", "index_value", "cpi_housing", "index"})
+        drift = validate_schema_drift(headers, required_cols)
         if not drift.is_valid:
             reason = "; ".join(i.details for i in drift.issues)
             _quarantine_backfill_row(

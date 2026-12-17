@@ -1,0 +1,90 @@
+city_id,city_name,state_name,coverage_classification,verified_listings,verified_transactions,verified_rentals,official_hpi_city_rows,historical_months_verified,data_quality_score,data_coverage_score,data_freshness_score,provenance_score,model_validation_score,training_eligibility_status,real_data_training_ready,primary_blocker
+75,Agartala,Tripura,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+78,Agra,Uttar Pradesh,official_reference_only,0,0,0,0,0,100.0,15.0,0.0,70.0,0.0,NOT_READY_OFFICIAL_REF_ONLY,False,RBI DBIE city HPI HTTP 403 / NHB licence restricted; no verified unit listings
+16,Ahmedabad,Gujarat,official_reference_only,0,0,0,0,0,100.0,15.0,0.0,70.0,0.0,NOT_READY_OFFICIAL_REF_ONLY,False,RBI DBIE city HPI HTTP 403 / NHB licence restricted; no verified unit listings
+61,Aizawl,Mizoram,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+34,Amaravati,Andhra Pradesh,geographic_only,0,0,0,0,0,20.0,0.0,0.0,15.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+65,Amritsar,Punjab,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+81,Asansol,West Bengal,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+8,Bengaluru,Karnataka,synthetic_demo_only,0,0,0,0,0,100.0,15.0,0.0,70.0,0.0,NOT_READY_SYNTHETIC_DEMO_ONLY,False,Synthetic NCR baseline only; commercial listings/IGRS transactions unconfigured
+42,Bhilai,Chhattisgarh,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+20,Bhopal,Madhya Pradesh,official_reference_only,0,0,0,0,0,100.0,15.0,0.0,70.0,0.0,NOT_READY_OFFICIAL_REF_ONLY,False,RBI DBIE city HPI HTTP 403 / NHB licence restricted; no verified unit listings
+24,Bhubaneswar,Odisha,blocked_by_access,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_BLOCKED_BY_ACCESS,False,Covered by RBI 18-city / NHB 50-city target list but portal blocked or licence restricted
+41,Bilaspur,Chhattisgarh,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+18,Chandigarh,Chandigarh,blocked_by_access,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_BLOCKED_BY_ACCESS,False,Covered by RBI 18-city / NHB 50-city target list but portal blocked or licence restricted
+10,Chennai,Tamil Nadu,official_reference_only,0,0,0,0,0,100.0,15.0,0.0,70.0,0.0,NOT_READY_OFFICIAL_REF_ONLY,False,RBI DBIE city HPI HTTP 403 / NHB licence restricted; no verified unit listings
+57,Chhatrapati Sambhajinagar,Maharashtra,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+22,Coimbatore,Tamil Nadu,blocked_by_access,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_BLOCKED_BY_ACCESS,False,Covered by RBI 18-city / NHB 50-city target list but portal blocked or licence restricted
+84,Daman,Dadra and Nagar Haveli and Daman and Diu,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+26,Dehradun,Uttarakhand,blocked_by_access,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_BLOCKED_BY_ACCESS,False,Covered by RBI 18-city / NHB 50-city target list but portal blocked or licence restricted
+1,Delhi,Delhi (NCT),synthetic_demo_only,0,0,0,0,0,45.0,0.0,0.0,35.0,0.0,NOT_READY_SYNTHETIC_DEMO_ONLY,False,Synthetic NCR baseline only; commercial listings/IGRS transactions unconfigured
+82,Durgapur,West Bengal,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+13,Faridabad,Haryana,blocked_by_access,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_BLOCKED_BY_ACCESS,False,Covered by RBI 18-city / NHB 50-city target list but portal blocked or licence restricted
+46,Gandhinagar,Gujarat,blocked_by_access,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_BLOCKED_BY_ACCESS,False,Covered by RBI 18-city / NHB 50-city target list but portal blocked or licence restricted
+70,Gangtok,Sikkim,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+4,Ghaziabad,Uttar Pradesh,synthetic_demo_only,0,0,0,0,0,45.0,0.0,0.0,35.0,0.0,NOT_READY_SYNTHETIC_DEMO_ONLY,False,Synthetic NCR baseline only; commercial listings/IGRS transactions unconfigured
+3,Greater Noida,Uttar Pradesh,synthetic_demo_only,0,0,0,0,0,45.0,0.0,0.0,35.0,0.0,NOT_READY_SYNTHETIC_DEMO_ONLY,False,Synthetic NCR baseline only; commercial listings/IGRS transactions unconfigured
+5,Gurugram,Haryana,synthetic_demo_only,0,0,0,0,0,45.0,0.0,0.0,35.0,0.0,NOT_READY_SYNTHETIC_DEMO_ONLY,False,Synthetic NCR baseline only; commercial listings/IGRS transactions unconfigured
+38,Guwahati,Assam,blocked_by_access,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_BLOCKED_BY_ACCESS,False,Covered by RBI 18-city / NHB 50-city target list but portal blocked or licence restricted
+56,Gwalior,Madhya Pradesh,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+33,Howrah,West Bengal,blocked_by_access,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_BLOCKED_BY_ACCESS,False,Covered by RBI 18-city / NHB 50-city target list but portal blocked or licence restricted
+51,Hubballi-Dharwad,Karnataka,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+9,Hyderabad,Telangana,official_reference_only,0,0,0,0,0,100.0,15.0,0.0,50.0,0.0,NOT_READY_OFFICIAL_REF_ONLY,False,RBI DBIE city HPI HTTP 403 / NHB licence restricted; no verified unit listings
+59,Imphal,Manipur,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+19,Indore,Madhya Pradesh,official_reference_only,0,0,0,0,0,100.0,15.0,0.0,70.0,0.0,NOT_READY_OFFICIAL_REF_ONLY,False,RBI DBIE city HPI HTTP 403 / NHB licence restricted; no verified unit listings
+37,Itanagar,Arunachal Pradesh,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+55,Jabalpur,Madhya Pradesh,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+11,Jaipur,Rajasthan,official_reference_only,0,0,0,0,0,100.0,15.0,0.0,70.0,0.0,NOT_READY_OFFICIAL_REF_ONLY,False,RBI DBIE city HPI HTTP 403 / NHB licence restricted; no verified unit listings
+66,Jalandhar,Punjab,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+86,Jammu,Jammu and Kashmir,geographic_only,0,0,0,0,0,20.0,0.0,0.0,15.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+67,Jodhpur,Rajasthan,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+31,Kalyan-Dombivli,Maharashtra,blocked_by_access,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_BLOCKED_BY_ACCESS,False,Covered by RBI 18-city / NHB 50-city target list but portal blocked or licence restricted
+76,Kanpur,Uttar Pradesh,official_reference_only,0,0,0,0,0,100.0,15.0,0.0,70.0,0.0,NOT_READY_OFFICIAL_REF_ONLY,False,RBI DBIE city HPI HTTP 403 / NHB licence restricted; no verified unit listings
+88,Kavaratti,Lakshadweep,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+23,Kochi,Kerala,official_reference_only,0,0,0,0,0,100.0,15.0,0.0,70.0,0.0,NOT_READY_OFFICIAL_REF_ONLY,False,RBI DBIE city HPI HTTP 403 / NHB licence restricted; no verified unit listings
+62,Kohima,Nagaland,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+15,Kolkata,West Bengal,official_reference_only,0,0,0,0,0,100.0,15.0,0.0,70.0,0.0,NOT_READY_OFFICIAL_REF_ONLY,False,RBI DBIE city HPI HTTP 403 / NHB licence restricted; no verified unit listings
+68,Kota,Rajasthan,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+53,Kozhikode,Kerala,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+87,Leh,Ladakh,geographic_only,0,0,0,0,0,20.0,0.0,0.0,15.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+12,Lucknow,Uttar Pradesh,official_reference_only,0,0,0,0,0,100.0,15.0,0.0,70.0,0.0,NOT_READY_OFFICIAL_REF_ONLY,False,RBI DBIE city HPI HTTP 403 / NHB licence restricted; no verified unit listings
+64,Ludhiana,Punjab,blocked_by_access,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_BLOCKED_BY_ACCESS,False,Covered by RBI 18-city / NHB 50-city target list but portal blocked or licence restricted
+71,Madurai,Tamil Nadu,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+50,Mangaluru,Karnataka,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+14,Meerut,Uttar Pradesh,blocked_by_access,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_BLOCKED_BY_ACCESS,False,Covered by RBI 18-city / NHB 50-city target list but portal blocked or licence restricted
+6,Mumbai,Maharashtra,synthetic_demo_only,0,0,0,0,0,100.0,15.0,0.0,70.0,0.0,NOT_READY_SYNTHETIC_DEMO_ONLY,False,Synthetic NCR baseline only; commercial listings/IGRS transactions unconfigured
+49,Mysuru,Karnataka,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+21,Nagpur,Maharashtra,official_reference_only,0,0,0,0,0,100.0,15.0,0.0,70.0,0.0,NOT_READY_OFFICIAL_REF_ONLY,False,RBI DBIE city HPI HTTP 403 / NHB licence restricted; no verified unit listings
+27,Nashik,Maharashtra,blocked_by_access,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_BLOCKED_BY_ACCESS,False,Covered by RBI 18-city / NHB 50-city target list but portal blocked or licence restricted
+29,Navi Mumbai,Maharashtra,official_reference_only,0,0,0,0,0,100.0,15.0,0.0,70.0,0.0,NOT_READY_OFFICIAL_REF_ONLY,False,RBI DBIE city HPI HTTP 403 / NHB licence restricted; no verified unit listings
+2,Noida,Uttar Pradesh,synthetic_demo_only,0,0,0,0,0,45.0,0.0,0.0,35.0,0.0,NOT_READY_SYNTHETIC_DEMO_ONLY,False,Synthetic NCR baseline only; commercial listings/IGRS transactions unconfigured
+43,Panaji,Goa,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+39,Patna,Bihar,official_reference_only,0,0,0,0,0,100.0,15.0,0.0,70.0,0.0,NOT_READY_OFFICIAL_REF_ONLY,False,RBI DBIE city HPI HTTP 403 / NHB licence restricted; no verified unit listings
+30,Pimpri-Chinchwad,Maharashtra,blocked_by_access,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_BLOCKED_BY_ACCESS,False,Covered by RBI 18-city / NHB 50-city target list but portal blocked or licence restricted
+79,Prayagraj,Uttar Pradesh,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+89,Puducherry,Puducherry,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+7,Pune,Maharashtra,synthetic_demo_only,0,0,0,0,0,100.0,15.0,0.0,70.0,0.0,NOT_READY_SYNTHETIC_DEMO_ONLY,False,Synthetic NCR baseline only; commercial listings/IGRS transactions unconfigured
+40,Raipur,Chhattisgarh,blocked_by_access,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_BLOCKED_BY_ACCESS,False,Covered by RBI 18-city / NHB 50-city target list but portal blocked or licence restricted
+45,Rajkot,Gujarat,blocked_by_access,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_BLOCKED_BY_ACCESS,False,Covered by RBI 18-city / NHB 50-city target list but portal blocked or licence restricted
+48,Ranchi,Jharkhand,blocked_by_access,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_BLOCKED_BY_ACCESS,False,Covered by RBI 18-city / NHB 50-city target list but portal blocked or licence restricted
+63,Rourkela,Odisha,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+73,Salem,Tamil Nadu,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+60,Shillong,Meghalaya,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+47,Shimla,Himachal Pradesh,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+80,Siliguri,West Bengal,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+58,Solapur,Maharashtra,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+83,Sri Vijaya Puram,Andaman and Nicobar Islands,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+85,Srinagar,Jammu and Kashmir,geographic_only,0,0,0,0,0,20.0,0.0,0.0,15.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+17,Surat,Gujarat,blocked_by_access,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_BLOCKED_BY_ACCESS,False,Covered by RBI 18-city / NHB 50-city target list but portal blocked or licence restricted
+28,Thane,Maharashtra,blocked_by_access,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_BLOCKED_BY_ACCESS,False,Covered by RBI 18-city / NHB 50-city target list but portal blocked or licence restricted
+52,Thiruvananthapuram,Kerala,blocked_by_access,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_BLOCKED_BY_ACCESS,False,Covered by RBI 18-city / NHB 50-city target list but portal blocked or licence restricted
+54,Thrissur,Kerala,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+72,Tiruchirappalli,Tamil Nadu,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+36,Tirupati,Andhra Pradesh,geographic_only,0,0,0,0,0,20.0,0.0,0.0,15.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+74,Tiruppur,Tamil Nadu,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+69,Udaipur,Rajasthan,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+44,Vadodara,Gujarat,blocked_by_access,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_BLOCKED_BY_ACCESS,False,Covered by RBI 18-city / NHB 50-city target list but portal blocked or licence restricted
+77,Varanasi,Uttar Pradesh,blocked_by_access,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_BLOCKED_BY_ACCESS,False,Covered by RBI 18-city / NHB 50-city target list but portal blocked or licence restricted
+32,Vasai-Virar,Maharashtra,geographic_only,0,0,0,0,0,20.0,0.0,0.0,35.0,0.0,NOT_READY_GEOGRAPHIC_ONLY,False,"No live listings, transactions, rentals, or city HPI source acquired"
+35,Vijayawada,Andhra Pradesh,blocked_by_access,0,0,0,0,0,20.0,0.0,0.0,15.0,0.0,NOT_READY_BLOCKED_BY_ACCESS,False,Covered by RBI 18-city / NHB 50-city target list but portal blocked or licence restricted
+25,Visakhapatnam,Andhra Pradesh,blocked_by_access,0,0,0,0,0,20.0,0.0,0.0,15.0,0.0,NOT_READY_BLOCKED_BY_ACCESS,False,Covered by RBI 18-city / NHB 50-city target list but portal blocked or licence restricted

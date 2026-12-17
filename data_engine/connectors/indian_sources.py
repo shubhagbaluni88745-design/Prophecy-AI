@@ -85,6 +85,75 @@ class RBIDbieConnector(BaseConnector):
             metadata={"integration_mode": "bulk_file_adapter", "file_count": len(files), "files": [f.name for f in files]},
         )
 
+    def fetch_api(
+        self,
+        series: str = "Current_series_2012",
+        year: Optional[str] = None,
+        month: Optional[str] = None,
+        limit: int = 50,
+    ) -> ConnectorResult:
+        """
+        Separate authenticated REST path for MoSPI eSankhyiki (`https://api.mospi.gov.in/api/cpi/getCPIIndex`).
+        Public CSV/Excel downloads remain independently supported via `fetch(data_dir=...)` without a token.
+        """
+        settings = get_settings()
+        token = getattr(settings, "MOSPI_API_TOKEN", "")
+        if not token:
+            return ConnectorResult(
+                source_slug=self.slug,
+                connection_status="auth_required",
+                error_message="MOSPI_API_TOKEN is not configured for paginated eSankhyiki API queries.",
+                metadata={"outcome_status": "blocked_missing_credentials", "env_var": "MOSPI_API_TOKEN"},
+            )
+        api_url = "https://api.mospi.gov.in/api/cpi/getCPIIndex"
+        params: Dict[str, Any] = {"Series": series, "limit": min(max(1, limit), 500)}
+        if year:
+            params["Year"] = year
+        if month:
+            params["Month"] = month
+        try:
+            timeout_sec = float(getattr(settings, "REQUEST_TIMEOUT_SECONDS", 10) or 10)
+            resp = self.http_get_with_retry(
+                api_url,
+                params=params,
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=timeout_sec,
+            )
+            payload = resp.json()
+            rows_raw = payload.get("data") if isinstance(payload, dict) else (payload if isinstance(payload, list) else None)
+            if not isinstance(rows_raw, list):
+                return ConnectorResult(
+                    source_slug=self.slug,
+                    connection_status="error",
+                    error_message="Unexpected schema from MoSPI eSankhyiki CPI API (missing data array).",
+                    metadata={"outcome_status": "schema_validation_failed"},
+                )
+            if not rows_raw:
+                return ConnectorResult(
+                    source_slug=self.slug,
+                    connection_status="connected",
+                    records=[],
+                    error_message="MoSPI eSankhyiki CPI API returned zero rows.",
+                    metadata={"outcome_status": "no_relevant_records"},
+                )
+            parsed = parse_mospi_cpi_rows(rows_raw, source_ref=f"mospi_api:{series}")
+            return ConnectorResult(
+                source_slug=self.slug,
+                connection_status="connected",
+                records=parsed,
+                metadata={"outcome_status": "success", "series": series, "row_count": len(parsed)},
+            )
+        except Exception as exc:
+            safe_err = redact_secrets(str(exc)).replace(token, "[REDACTED]")
+            err_low = safe_err.lower()
+            out_stat = "blocked_access_restricted" if ("401" in err_low or "403" in err_low) else "source_unavailable"
+            return ConnectorResult(
+                source_slug=self.slug,
+                connection_status="error",
+                error_message=safe_err,
+                metadata={"outcome_status": out_stat},
+            )
+
     def fetch(self, data_dir: Optional[Path] = None, is_fixture: bool = False) -> ConnectorResult:
         folder = data_dir or self.default_dir
         files = _discover_workbooks(folder)
@@ -143,6 +212,75 @@ class NHBResidexConnector(BaseConnector):
             connection_status="configured_ready",
             metadata={"integration_mode": "official_bulletin_adapter", "file_count": len(files), "files": [f.name for f in files]},
         )
+
+    def fetch_api(
+        self,
+        series: str = "Current_series_2012",
+        year: Optional[str] = None,
+        month: Optional[str] = None,
+        limit: int = 50,
+    ) -> ConnectorResult:
+        """
+        Separate authenticated REST path for MoSPI eSankhyiki (`https://api.mospi.gov.in/api/cpi/getCPIIndex`).
+        Public CSV/Excel downloads remain independently supported via `fetch(data_dir=...)` without a token.
+        """
+        settings = get_settings()
+        token = getattr(settings, "MOSPI_API_TOKEN", "")
+        if not token:
+            return ConnectorResult(
+                source_slug=self.slug,
+                connection_status="auth_required",
+                error_message="MOSPI_API_TOKEN is not configured for paginated eSankhyiki API queries.",
+                metadata={"outcome_status": "blocked_missing_credentials", "env_var": "MOSPI_API_TOKEN"},
+            )
+        api_url = "https://api.mospi.gov.in/api/cpi/getCPIIndex"
+        params: Dict[str, Any] = {"Series": series, "limit": min(max(1, limit), 500)}
+        if year:
+            params["Year"] = year
+        if month:
+            params["Month"] = month
+        try:
+            timeout_sec = float(getattr(settings, "REQUEST_TIMEOUT_SECONDS", 10) or 10)
+            resp = self.http_get_with_retry(
+                api_url,
+                params=params,
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=timeout_sec,
+            )
+            payload = resp.json()
+            rows_raw = payload.get("data") if isinstance(payload, dict) else (payload if isinstance(payload, list) else None)
+            if not isinstance(rows_raw, list):
+                return ConnectorResult(
+                    source_slug=self.slug,
+                    connection_status="error",
+                    error_message="Unexpected schema from MoSPI eSankhyiki CPI API (missing data array).",
+                    metadata={"outcome_status": "schema_validation_failed"},
+                )
+            if not rows_raw:
+                return ConnectorResult(
+                    source_slug=self.slug,
+                    connection_status="connected",
+                    records=[],
+                    error_message="MoSPI eSankhyiki CPI API returned zero rows.",
+                    metadata={"outcome_status": "no_relevant_records"},
+                )
+            parsed = parse_mospi_cpi_rows(rows_raw, source_ref=f"mospi_api:{series}")
+            return ConnectorResult(
+                source_slug=self.slug,
+                connection_status="connected",
+                records=parsed,
+                metadata={"outcome_status": "success", "series": series, "row_count": len(parsed)},
+            )
+        except Exception as exc:
+            safe_err = redact_secrets(str(exc)).replace(token, "[REDACTED]")
+            err_low = safe_err.lower()
+            out_stat = "blocked_access_restricted" if ("401" in err_low or "403" in err_low) else "source_unavailable"
+            return ConnectorResult(
+                source_slug=self.slug,
+                connection_status="error",
+                error_message=safe_err,
+                metadata={"outcome_status": out_stat},
+            )
 
     def fetch(self, data_dir: Optional[Path] = None, is_fixture: bool = False) -> ConnectorResult:
         folder = data_dir or self.default_dir
@@ -227,13 +365,16 @@ class DataGovInConnector(BaseConnector):
     def fetch(self, resource_id: Optional[str] = None, limit: int = 25, offset: int = 0) -> ConnectorResult:
         settings = get_settings()
         if not settings.DATA_GOV_IN_API_KEY:
-            return self.check_health()
+            res = self.check_health()
+            res.metadata = {**(res.metadata or {}), "outcome_status": "blocked_missing_credentials"}
+            return res
         clean_rid = sanitize_untrusted_document((resource_id or "").strip(), max_len=64)
         if not clean_rid or not clean_rid.replace("-", "").isalnum():
             return ConnectorResult(
                 source_slug=self.slug,
                 connection_status="configured_ready",
                 error_message="Valid OGD resource_id is required before querying data.gov.in.",
+                metadata={"outcome_status": "not_attempted"},
             )
         try:
             timeout_sec = float(getattr(settings, "REQUEST_TIMEOUT_SECONDS", 10) or 10)
@@ -253,15 +394,25 @@ class DataGovInConnector(BaseConnector):
                     source_slug=self.slug,
                     connection_status="error",
                     error_message="Unexpected schema from data.gov.in OGD API (missing records array).",
+                    metadata={"outcome_status": "schema_validation_failed"},
                 )
             records = [r for r in payload["records"] if isinstance(r, dict)]
             pub_date = payload.get("updated_date") or payload.get("created_date")
             title = sanitize_untrusted_document(str(payload.get("title") or clean_rid), max_len=160)
+            if not records:
+                return ConnectorResult(
+                    source_slug=self.slug,
+                    connection_status="connected",
+                    records=[],
+                    error_message="OGD API returned zero records for requested resource/offset.",
+                    metadata={"outcome_status": "no_relevant_records", "resource_id": clean_rid, "total": payload.get("total", 0)},
+                )
             return ConnectorResult(
                 source_slug=self.slug,
                 connection_status="connected",
                 records=records,
                 metadata={
+                    "outcome_status": "success",
                     "total": payload.get("total", len(records)),
                     "resource_id": clean_rid,
                     "title": title,
@@ -271,10 +422,18 @@ class DataGovInConnector(BaseConnector):
             )
         except Exception as exc:
             safe_err = redact_secrets(str(exc)).replace(settings.DATA_GOV_IN_API_KEY, "[REDACTED]")
+            err_low = safe_err.lower()
+            if "401" in err_low or "403" in err_low:
+                out_stat = "blocked_access_restricted"
+            elif "timed out" in err_low or "timeout" in err_low:
+                out_stat = "source_unavailable"
+            else:
+                out_stat = "source_unavailable"
             return ConnectorResult(
                 source_slug=self.slug,
                 connection_status="error",
                 error_message=safe_err,
+                metadata={"outcome_status": out_stat},
             )
 
 
@@ -314,6 +473,75 @@ class MOSPIConnector(BaseConnector):
                 "token_configured": bool(getattr(settings, "MOSPI_API_TOKEN", "")),
             },
         )
+
+    def fetch_api(
+        self,
+        series: str = "Current_series_2012",
+        year: Optional[str] = None,
+        month: Optional[str] = None,
+        limit: int = 50,
+    ) -> ConnectorResult:
+        """
+        Separate authenticated REST path for MoSPI eSankhyiki (`https://api.mospi.gov.in/api/cpi/getCPIIndex`).
+        Public CSV/Excel downloads remain independently supported via `fetch(data_dir=...)` without a token.
+        """
+        settings = get_settings()
+        token = getattr(settings, "MOSPI_API_TOKEN", "")
+        if not token:
+            return ConnectorResult(
+                source_slug=self.slug,
+                connection_status="auth_required",
+                error_message="MOSPI_API_TOKEN is not configured for paginated eSankhyiki API queries.",
+                metadata={"outcome_status": "blocked_missing_credentials", "env_var": "MOSPI_API_TOKEN"},
+            )
+        api_url = "https://api.mospi.gov.in/api/cpi/getCPIIndex"
+        params: Dict[str, Any] = {"Series": series, "limit": min(max(1, limit), 500)}
+        if year:
+            params["Year"] = year
+        if month:
+            params["Month"] = month
+        try:
+            timeout_sec = float(getattr(settings, "REQUEST_TIMEOUT_SECONDS", 10) or 10)
+            resp = self.http_get_with_retry(
+                api_url,
+                params=params,
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=timeout_sec,
+            )
+            payload = resp.json()
+            rows_raw = payload.get("data") if isinstance(payload, dict) else (payload if isinstance(payload, list) else None)
+            if not isinstance(rows_raw, list):
+                return ConnectorResult(
+                    source_slug=self.slug,
+                    connection_status="error",
+                    error_message="Unexpected schema from MoSPI eSankhyiki CPI API (missing data array).",
+                    metadata={"outcome_status": "schema_validation_failed"},
+                )
+            if not rows_raw:
+                return ConnectorResult(
+                    source_slug=self.slug,
+                    connection_status="connected",
+                    records=[],
+                    error_message="MoSPI eSankhyiki CPI API returned zero rows.",
+                    metadata={"outcome_status": "no_relevant_records"},
+                )
+            parsed = parse_mospi_cpi_rows(rows_raw, source_ref=f"mospi_api:{series}")
+            return ConnectorResult(
+                source_slug=self.slug,
+                connection_status="connected",
+                records=parsed,
+                metadata={"outcome_status": "success", "series": series, "row_count": len(parsed)},
+            )
+        except Exception as exc:
+            safe_err = redact_secrets(str(exc)).replace(token, "[REDACTED]")
+            err_low = safe_err.lower()
+            out_stat = "blocked_access_restricted" if ("401" in err_low or "403" in err_low) else "source_unavailable"
+            return ConnectorResult(
+                source_slug=self.slug,
+                connection_status="error",
+                error_message=safe_err,
+                metadata={"outcome_status": out_stat},
+            )
 
     def fetch(self, data_dir: Optional[Path] = None, is_fixture: bool = False) -> ConnectorResult:
         folder = data_dir or self.default_dir

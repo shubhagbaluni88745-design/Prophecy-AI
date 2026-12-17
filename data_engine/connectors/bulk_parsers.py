@@ -122,6 +122,13 @@ def read_tabular_file(path: Path) -> List[Dict[str, Any]]:
             return [{(k or "").strip(): (v or "").strip() for k, v in row.items() if k} for row in reader]
     if suffix == ".xlsx":
         return read_xlsx_rows(path)
+    if suffix == ".xls":
+        raw_head = path.read_bytes()[:256].lstrip()
+        if raw_head.startswith(b"<?xml") or raw_head.startswith(b"<Workbook"):
+            return read_xml_rows(path)
+        raise ValueError(
+            "Legacy binary BIFF .xls files require xlrd or prior conversion to .xlsx/.csv cleanly before ingestion."
+        )
     if suffix == ".json":
         return read_json_rows(path)
     if suffix == ".xml":
@@ -296,13 +303,16 @@ def parse_mospi_cpi_rows(
     parsed: List[Dict[str, Any]] = []
     for idx, row in enumerate(raw_rows, start=1):
         lm = _lower_key_map(row)
-        geo = str(_pick(lm, "geography", "state", "sector", "region") or "India Urban").strip()
+        geo = str(_pick(lm, "geography", "state", "region") or "All India").strip()
+        sector = str(_pick(lm, "sector") or "").strip().lower()
         pdate = normalize_period_date(_pick(lm, "period_date", "month", "period", "date"))
         pub_date = normalize_period_date(_pick(lm, "publication_date", "release_date"))
         val = _safe_float(_pick(lm, "value", "index_value", "cpi_housing", "index"))
         geo_slug = geo.upper().replace(" ", "_").replace("-", "_")
-        code = str(_pick(lm, "indicator_code") or f"MOSPI_CPI_HOUSING_{geo_slug}")
-        name = str(_pick(lm, "indicator_name") or f"MoSPI CPI Housing — {geo}")
+        sec_part = f"_{sector.upper()}" if sector in {"urban", "rural", "combined"} else ""
+        code = str(_pick(lm, "indicator_code") or f"MOSPI_CPI_HOUSING{sec_part}_{geo_slug}")
+        sec_label = f" [{sector.title()}]" if sector else ""
+        name = str(_pick(lm, "indicator_name") or f"MoSPI CPI Housing{sec_label} — {geo}")
         unit = str(_pick(lm, "unit") or "index_2012_100").strip()
         parsed.append(
             {
@@ -310,6 +320,7 @@ def parse_mospi_cpi_rows(
                 "indicator_code": code,
                 "indicator_name": name,
                 "geography": geo,
+                "sector": sector or "unspecified",
                 "period_date": pdate,
                 "publication_date": pub_date,
                 "value": val,

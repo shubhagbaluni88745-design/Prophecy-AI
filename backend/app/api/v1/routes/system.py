@@ -31,6 +31,7 @@ from data_engine.pipeline.d3_readiness import (
     run_controlled_backfill,
 )
 from data_engine.pipeline.ingestion_service import run_connector_sync
+from data_engine.pipeline.manual_import import execute_manual_official_import
 from data_engine.pipeline.official_registry import (
     attempt_lawful_dataset_acquisition,
     compute_geographic_coverage_matrix,
@@ -467,5 +468,45 @@ def trigger_d3_backfill(
         resource="/system/d3/backfill",
         user=current_user,
         details=f"dataset={payload.dataset_key}, status={outcome.get('status')}, dry_run={payload.dry_run}",
+    )
+    return outcome
+
+
+class D3ManualImportPayload(BaseModel):
+    source_slug: str = Field(..., min_length=2, max_length=80)
+    dataset_key: str = Field(..., min_length=2, max_length=100)
+    file_path: str = Field(..., min_length=3, max_length=300)
+    state_name: Optional[str] = Field(default=None, max_length=80)
+    city_name: Optional[str] = Field(default=None, max_length=80)
+    start_date: Optional[date] = None
+    end_date: Optional[date] = None
+    dry_run: bool = False
+
+
+@router.post("/d3/manual-import")
+def trigger_d3_manual_import(
+    payload: D3ManualImportPayload,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("analyst", "admin")),
+):
+    outcome = execute_manual_official_import(
+        db,
+        source_slug=payload.source_slug,
+        dataset_key=payload.dataset_key,
+        file_path=payload.file_path,
+        state_name=payload.state_name,
+        city_name=payload.city_name,
+        start_date=payload.start_date,
+        end_date=payload.end_date,
+        dry_run=payload.dry_run,
+    )
+    record_audit_log(
+        db,
+        request,
+        action="d3_manual_official_import",
+        resource="/system/d3/manual-import",
+        user=current_user,
+        details=f"source={payload.source_slug}, dataset={payload.dataset_key}, outcome={outcome.get('outcome_status')}",
     )
     return outcome

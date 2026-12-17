@@ -666,6 +666,15 @@ export const DataReliabilityModule: React.FC<{ user: AuthUser | null }> = ({ use
               </span>
             ))}
           </div>
+
+          <div className="text-[11px] text-slate-400 border-t border-slate-800 pt-2">
+            Manual Official Import Staging:{" "}
+            <span className="font-mono text-slate-300">
+              data/raw/rbi/, data/raw/mospi/, data/raw/data_gov_in/, data/raw/licensed_provider/
+            </span>{" "}
+            — requires explicit registered <span className="font-mono">source_slug</span> +{" "}
+            <span className="font-mono">dataset_key</span> and verified licence approval before ingestion.
+          </div>
         </div>
       )}
 
