@@ -245,4 +245,46 @@ describe("DataReliabilityModule Phase 1", () => {
     expect(screen.getByText(/RBI Quarterly All-India House Price Index/i)).toBeInTheDocument();
     expect(screen.getByText(/sha256:abcdef1234567890/i)).toBeInTheDocument();
   });
+
+  it("renders D3 National Data Readiness, Credentials, and Training Readiness panel", async () => {
+    const mockD3Readiness = {
+      credentials: [
+        { env_var: "DATA_GOV_IN_API_KEY", source_slug: "data_gov_in", is_configured: false, required_for: "OGD API" },
+        { env_var: "MOSPI_API_TOKEN", source_slug: "mospi", is_configured: false, required_for: "MoSPI CPI" },
+      ],
+      geographic_summary: {
+        cities_total: 89,
+        cities_ready_for_real_data_training: 0,
+        coverage_breakdown: { verified_market_data: 0, official_reference_only: 17, synthetic_demo_only: 5 },
+        training_eligibility_breakdown: { NOT_READY_GEOGRAPHIC_ONLY: 67 },
+      },
+      separated_readiness_scores: {
+        mean_city_data_quality_score: 36.2,
+        mean_city_data_coverage_score: 3.1,
+        mean_city_data_freshness_score: 0.0,
+        mean_city_provenance_score: 40.4,
+        quarantined_open_records: 0,
+        note: "Scores remain strictly separated; zero verified city market models are marked ready.",
+      },
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (String(url).includes("/system/d3/readiness")) {
+          return Promise.resolve({ ok: true, json: async () => mockD3Readiness } as Response);
+        }
+        return Promise.resolve({ ok: true, json: async () => mockDataHealth } as Response);
+      })
+    );
+
+    render(<DataReliabilityModule user={mockAdmin} />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Phase D3 National Data Readiness & Credential Posture/i)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/Verified Market Cities: 0\/89/i)).toBeInTheDocument();
+    expect(screen.getByText(/Training Ready: 0\/89/i)).toBeInTheDocument();
+    expect(screen.getByText(/DATA_GOV_IN_API_KEY: MISSING/i)).toBeInTheDocument();
+  });
 });

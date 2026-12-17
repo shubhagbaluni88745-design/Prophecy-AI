@@ -44,6 +44,10 @@ from backend.app.db.models import (
     OfficialDataset,
     QuarantinedRecord,
 )
+from data_engine.pipeline.d3_readiness import (
+    compute_d3_geographic_and_state_coverage,
+    get_credential_requirements_status,
+)
 from data_engine.pipeline.trust_report import compute_data_trust_and_provenance_report
 from ml_engine.forecasting.forecaster import get_city_forecast_coverage
 from ml_engine.reliability.drift import evaluate_comprehensive_model_drift
@@ -347,6 +351,7 @@ def tool_get_data_source_health(db: Session) -> Dict[str, Any]:
     sources = db.query(DataSource).order_by(DataSource.id.asc()).all()
     datasets = db.query(OfficialDataset).order_by(OfficialDataset.id.asc()).all()
     trust = compute_data_trust_and_provenance_report(db)
+    d3_geo = compute_d3_geographic_and_state_coverage(db)
     verified_live = [
         s.slug for s in sources if s.connection_status == "connected" and s.verification_status == "verified_official"
     ]
@@ -359,6 +364,8 @@ def tool_get_data_source_health(db: Session) -> Dict[str, Any]:
             "verified_live_count": len(verified_live),
             "freshness_summary": trust.get("freshness_summary", {}),
             "official_datasets_summary": trust.get("official_datasets_summary", {}),
+            "credential_requirements": get_credential_requirements_status(),
+            "d3_geographic_summary": d3_geo.get("summary", {}),
             "sources": [
                 {
                     "slug": s.slug,

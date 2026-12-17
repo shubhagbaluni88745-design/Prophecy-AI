@@ -1,0 +1,37 @@
+state_id,state_name,state_code,region,is_union_territory,lgd_code,districts_tracked,cities_tracked,census_2011_available,state_economic_indicators,cities_verified_market,cities_official_reference_only,cities_synthetic_demo_only,cities_blocked_by_access,cities_geographic_only,total_verified_infra,real_data_ready_cities
+31,Andaman and Nicobar Islands,AN,Islands,True,35,1,1,True,1,0,0,0,0,1,0,0
+15,Andhra Pradesh,AP,South,False,28,4,4,False,0,0,0,0,2,2,0,0
+17,Arunachal Pradesh,AR,North-East,False,12,1,1,True,1,0,0,0,0,1,0,0
+18,Assam,AS,North-East,False,18,1,1,True,1,0,0,0,1,0,0,0
+19,Bihar,BR,East,False,10,1,1,True,1,0,1,0,0,0,1,0
+11,Chandigarh,CH,North,True,4,1,1,True,1,0,0,0,1,0,0,0
+20,Chhattisgarh,CG,Central,False,22,3,3,True,1,0,0,0,1,2,0,0
+32,Dadra and Nagar Haveli and Daman and Diu,DN,West,True,38,1,1,True,1,0,0,0,0,1,0,0
+1,Delhi (NCT),DL,North,True,7,1,1,True,1,0,0,1,0,0,0,0
+21,Goa,GA,West,False,30,1,1,True,1,0,0,0,0,1,0,0
+10,Gujarat,GJ,West,False,24,5,5,True,1,0,1,0,4,0,1,0
+3,Haryana,HR,North,False,6,2,2,True,1,0,0,1,1,0,0,0
+22,Himachal Pradesh,HP,North,False,2,1,1,True,1,0,0,0,0,1,0,0
+33,Jammu and Kashmir,JK,North,True,1,2,2,False,0,0,0,0,0,2,0,0
+23,Jharkhand,JH,East,False,20,1,1,True,1,0,0,0,1,0,0,0
+5,Karnataka,KA,South,False,29,4,4,True,1,0,0,1,0,3,1,0
+13,Kerala,KL,South,False,32,4,4,True,1,0,1,0,1,2,1,0
+34,Ladakh,LA,North,True,37,1,1,False,0,0,0,0,0,1,0,0
+35,Lakshadweep,LD,Islands,True,31,1,1,True,1,0,0,0,0,1,0,0
+12,Madhya Pradesh,MP,Central,False,23,4,4,True,1,0,2,0,0,2,2,0
+4,Maharashtra,MH,West,False,27,9,11,True,1,0,2,2,4,3,4,0
+24,Manipur,MN,North-East,False,14,1,1,True,1,0,0,0,0,1,0,0
+25,Meghalaya,ML,North-East,False,17,1,1,True,1,0,0,0,0,1,0,0
+26,Mizoram,MZ,North-East,False,15,1,1,True,1,0,0,0,0,1,0,0
+27,Nagaland,NL,North-East,False,13,1,1,True,1,0,0,0,0,1,0,0
+14,Odisha,OR,East,False,21,2,2,True,1,0,0,0,1,1,0,0
+36,Puducherry,PY,South,True,34,1,1,True,1,0,0,0,0,1,0,0
+28,Punjab,PB,North,False,3,3,3,True,1,0,0,0,1,2,0,0
+8,Rajasthan,RJ,North,False,8,4,4,True,1,0,1,0,0,3,1,0
+29,Sikkim,SK,North-East,False,11,1,1,True,1,0,0,0,0,1,0,0
+7,Tamil Nadu,TN,South,False,33,6,6,True,1,0,1,0,1,4,1,0
+6,Telangana,TS,South,False,36,1,1,False,0,0,1,0,0,0,1,0
+30,Tripura,TR,North-East,False,16,1,1,True,1,0,0,0,0,1,0,0
+2,Uttar Pradesh,UP,North,False,9,8,9,True,1,0,3,3,2,1,3,0
+16,Uttarakhand,UK,North,False,5,1,1,True,1,0,0,0,1,0,0,0
+9,West Bengal,WB,East,False,19,4,5,True,1,0,1,0,1,3,1,0

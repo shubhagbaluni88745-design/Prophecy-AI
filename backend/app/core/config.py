@@ -54,8 +54,10 @@ class Settings(BaseSettings):
 
     # External Connectors
     DATA_GOV_IN_API_KEY: str = ""
+    MOSPI_API_TOKEN: str = ""
     LICENSED_LISTINGS_API_URL: str = ""
     LICENSED_LISTINGS_API_KEY: str = ""
+    REQUEST_TIMEOUT_SECONDS: int = 10
     NEWS_RSS_FEEDS: str = (
         "https://economictimes.indiatimes.com/wealth/real-estate/rssfeeds/49983862.cms,"
         "https://www.livemint.com/rss/companies"

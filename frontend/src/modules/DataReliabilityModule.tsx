@@ -180,6 +180,29 @@ interface OfficialDatasetsResponse {
   datasets: OfficialDatasetItem[];
 }
 
+interface D3ReadinessResponse {
+  credentials: Array<{
+    env_var: string;
+    source_slug: string;
+    is_configured: boolean;
+    required_for: string;
+  }>;
+  geographic_summary: {
+    cities_total: number;
+    cities_ready_for_real_data_training: number;
+    coverage_breakdown: Record<string, number>;
+    training_eligibility_breakdown: Record<string, number>;
+  };
+  separated_readiness_scores: {
+    mean_city_data_quality_score: number;
+    mean_city_data_coverage_score: number;
+    mean_city_data_freshness_score: number;
+    mean_city_provenance_score: number;
+    quarantined_open_records: number;
+    note: string;
+  };
+}
+
 function verTone(status?: string): "emerald" | "amber" | "teal" | "slate" {
   if (status === "verified_official") return "emerald";
   if (status === "synthetic_baseline") return "amber";
@@ -197,6 +220,7 @@ function connTone(status: string): "emerald" | "amber" | "rose" | "slate" {
 export const DataReliabilityModule: React.FC<{ user: AuthUser | null }> = ({ user }) => {
   const [data, setData] = useState<DataHealthResponse | null>(null);
   const [officialDatasets, setOfficialDatasets] = useState<OfficialDatasetsResponse | null>(null);
+  const [d3Readiness, setD3Readiness] = useState<D3ReadinessResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
@@ -209,13 +233,17 @@ export const DataReliabilityModule: React.FC<{ user: AuthUser | null }> = ({ use
     setLoading(true);
     setError(null);
     try {
-      const [res, dsRes] = await Promise.all([
+      const [res, dsRes, d3Res] = await Promise.all([
         apiFetch<DataHealthResponse>("/system/data-health"),
         apiFetch<OfficialDatasetsResponse>("/system/official-datasets").catch(() => null),
+        apiFetch<D3ReadinessResponse>("/system/d3/readiness").catch(() => null),
       ]);
       setData(res);
       if (dsRes && Array.isArray(dsRes.datasets)) {
         setOfficialDatasets(dsRes);
+      }
+      if (d3Res && d3Res.geographic_summary) {
+        setD3Readiness(d3Res);
       }
     } catch (e) {
       setError((e as Error).message || "Failed to load Data Trust & Provenance telemetry.");
@@ -579,6 +607,64 @@ export const DataReliabilityModule: React.FC<{ user: AuthUser | null }> = ({ use
                 ))}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* D3 National Readiness, Credential Requirements & Separated Quality */}
+      {d3Readiness && (
+        <div className="bg-navy-900 border border-slate-800 rounded-lg p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-100">
+                Phase D3 National Data Readiness &amp; Credential Posture
+              </h2>
+              <p className="text-[11px] text-slate-400">
+                {d3Readiness.separated_readiness_scores.note}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+              <span className="px-2 py-0.5 rounded bg-navy-950 border border-slate-700 text-slate-200">
+                Verified Market Cities: {d3Readiness.geographic_summary.coverage_breakdown.verified_market_data || 0}/{d3Readiness.geographic_summary.cities_total}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-amber-950/60 border border-amber-700/60 text-amber-300">
+                Training Ready: {d3Readiness.geographic_summary.cities_ready_for_real_data_training}/{d3Readiness.geographic_summary.cities_total}
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+            <div className="p-2.5 rounded bg-navy-950 border border-slate-800">
+              <div className="text-[11px] text-slate-400">Mean Data Quality</div>
+              <div className="font-mono text-slate-100 mt-0.5">{d3Readiness.separated_readiness_scores.mean_city_data_quality_score} / 100</div>
+            </div>
+            <div className="p-2.5 rounded bg-navy-950 border border-slate-800">
+              <div className="text-[11px] text-slate-400">Mean Real Coverage</div>
+              <div className="font-mono text-slate-100 mt-0.5">{d3Readiness.separated_readiness_scores.mean_city_data_coverage_score} / 100</div>
+            </div>
+            <div className="p-2.5 rounded bg-navy-950 border border-slate-800">
+              <div className="text-[11px] text-slate-400">Mean Verified Freshness</div>
+              <div className="font-mono text-slate-100 mt-0.5">{d3Readiness.separated_readiness_scores.mean_city_data_freshness_score} / 100</div>
+            </div>
+            <div className="p-2.5 rounded bg-navy-950 border border-slate-800">
+              <div className="text-[11px] text-slate-400">Mean Provenance Score</div>
+              <div className="font-mono text-slate-100 mt-0.5">{d3Readiness.separated_readiness_scores.mean_city_provenance_score} / 100</div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2 text-[11px]">
+            {d3Readiness.credentials.map((cred) => (
+              <span
+                key={cred.env_var}
+                className={`px-2 py-1 rounded border font-mono ${
+                  cred.is_configured
+                    ? "bg-emerald-950/40 border-emerald-700/60 text-emerald-300"
+                    : "bg-navy-950 border-slate-700 text-slate-400"
+                }`}
+              >
+                {cred.env_var}: {cred.is_configured ? "CONFIGURED" : "MISSING"}
+              </span>
+            ))}
           </div>
         </div>
       )}

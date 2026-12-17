@@ -1,7 +1,9 @@
+from datetime import date
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
+from pydantic import BaseModel, Field
 from sqlalchemy import desc, func
 from sqlalchemy.orm import Session
 
@@ -23,6 +25,11 @@ from backend.app.db.models import (
 from backend.app.db.session import get_db
 from backend.app.schemas.api import AnomalyStatusUpdate
 from data_engine.geography.inventory import build_location_inventory, export_missing_data_csv
+from data_engine.pipeline.d3_readiness import (
+    BackfillRequest,
+    compute_d3_readiness_summary,
+    run_controlled_backfill,
+)
 from data_engine.pipeline.ingestion_service import run_connector_sync
 from data_engine.pipeline.official_registry import (
     attempt_lawful_dataset_acquisition,
@@ -389,3 +396,76 @@ def get_geographic_coverage(
         q = search.strip().lower()
         rows = [r for r in rows if q in r["city_name"].lower() or q in r["state_name"].lower()]
     return {"summary": report["summary"], "filtered_count": len(rows), "cities": rows}
+
+
+class D3BackfillPayload(BaseModel):
+    dataset_key: str = Field(..., min_length=2, max_length=100)
+    geographic_scope: str = Field(default="national", pattern="^(national|state|city)$")
+    state_name: Optional[str] = Field(default=None, max_length=80)
+    city_name: Optional[str] = Field(default=None, max_length=80)
+    start_date: Optional[date] = None
+    end_date: Optional[date] = None
+    batch_size: int = Field(default=100, ge=1, le=500)
+    max_batches: int = Field(default=10, ge=1, le=20)
+    resume_from_run_id: Optional[int] = Field(default=None, ge=1)
+    dry_run: bool = False
+
+
+@router.get("/d3/readiness")
+def get_d3_readiness(
+    state_id: Optional[int] = Query(default=None, ge=1),
+    coverage_classification: Optional[str] = Query(default=None, max_length=48),
+    training_eligibility_status: Optional[str] = Query(default=None, max_length=64),
+    search: Optional[str] = Query(default=None, max_length=80),
+    db: Session = Depends(get_db),
+):
+    payload = compute_d3_readiness_summary(db)
+    cities = payload["cities"]
+    if state_id is not None:
+        cities = [c for c in cities if c["state_id"] == state_id]
+    if coverage_classification:
+        cities = [c for c in cities if c["coverage_classification"] == coverage_classification]
+    if training_eligibility_status:
+        cities = [c for c in cities if c["training_eligibility_status"] == training_eligibility_status]
+    if search and search.strip():
+        q = search.strip().lower()
+        cities = [c for c in cities if q in c["city_name"].lower() or q in c["state_name"].lower()]
+    return {
+        **payload,
+        "filtered_cities_count": len(cities),
+        "cities": cities,
+    }
+
+
+@router.post("/d3/backfill")
+def trigger_d3_backfill(
+    payload: D3BackfillPayload,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("analyst", "admin")),
+):
+    req = BackfillRequest(
+        dataset_key=payload.dataset_key,
+        geographic_scope=payload.geographic_scope,
+        state_name=payload.state_name,
+        city_name=payload.city_name,
+        start_date=payload.start_date,
+        end_date=payload.end_date,
+        batch_size=payload.batch_size,
+        max_batches=payload.max_batches,
+        resume_from_run_id=payload.resume_from_run_id,
+        dry_run=payload.dry_run,
+    )
+    try:
+        outcome = run_controlled_backfill(db, req)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    record_audit_log(
+        db,
+        request,
+        action="d3_controlled_backfill",
+        resource="/system/d3/backfill",
+        user=current_user,
+        details=f"dataset={payload.dataset_key}, status={outcome.get('status')}, dry_run={payload.dry_run}",
+    )
+    return outcome

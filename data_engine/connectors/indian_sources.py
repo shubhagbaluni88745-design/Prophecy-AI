@@ -24,8 +24,34 @@ def _discover_workbooks(folder: Path) -> List[Path]:
         return []
     return sorted(
         p for p in folder.iterdir()
-        if p.is_file() and p.suffix.lower() in {".csv", ".xlsx"} and not p.name.startswith("~$")
+        if p.is_file() and p.suffix.lower() in {".csv", ".xlsx", ".json", ".xml"} and not p.name.startswith("~$")
     )
+
+
+def _read_bulk_directory(
+    folder: Path,
+    prefix: str,
+    parser_fn: Any,
+    is_fixture: bool = False,
+) -> Dict[str, Any]:
+    files = _discover_workbooks(folder)
+    records: List[Dict[str, Any]] = []
+    file_hashes: List[str] = []
+    file_checksums: List[Dict[str, Any]] = []
+    for fp in files:
+        sha = file_sha256(fp)
+        file_hashes.append(sha)
+        file_checksums.append({"file": fp.name, "sha256": sha, "size_bytes": int(fp.stat().st_size)})
+        src_ref = f"{prefix}:{fp.name} [sha256:{sha[:12]}]"
+        raw = read_tabular_file(fp)
+        fix_flag = is_fixture or ("fixture" in fp.name.lower())
+        records.extend(parser_fn(raw, source_ref=src_ref, is_fixture=fix_flag))
+    return {
+        "files": files,
+        "records": records,
+        "sha256": file_hashes,
+        "file_checksums": file_checksums,
+    }
 
 
 class RBIDbieConnector(BaseConnector):
@@ -65,21 +91,18 @@ class RBIDbieConnector(BaseConnector):
         if not files:
             return self.check_health(data_dir=folder)
 
-        records: List[Dict[str, Any]] = []
-        file_hashes: List[str] = []
         try:
-            for fp in files:
-                sha = file_sha256(fp)
-                file_hashes.append(sha)
-                src_ref = f"rbi:{fp.name} [sha256:{sha[:12]}]"
-                raw = read_tabular_file(fp)
-                fix_flag = is_fixture or ("fixture" in fp.name.lower())
-                records.extend(parse_rbi_hpi_rows(raw, source_ref=src_ref, is_fixture=fix_flag))
+            bundle = _read_bulk_directory(folder, "rbi", parse_rbi_hpi_rows, is_fixture=is_fixture)
             return ConnectorResult(
                 source_slug=self.slug,
                 connection_status="connected",
-                records=records,
-                metadata={"files_parsed": [f.name for f in files], "sha256": file_hashes, "row_count": len(records)},
+                records=bundle["records"],
+                metadata={
+                    "files_parsed": [f.name for f in bundle["files"]],
+                    "sha256": bundle["sha256"],
+                    "file_checksums": bundle["file_checksums"],
+                    "row_count": len(bundle["records"]),
+                },
             )
         except Exception as exc:
             return ConnectorResult(
@@ -127,21 +150,18 @@ class NHBResidexConnector(BaseConnector):
         if not files:
             return self.check_health(data_dir=folder)
 
-        records: List[Dict[str, Any]] = []
-        file_hashes: List[str] = []
         try:
-            for fp in files:
-                sha = file_sha256(fp)
-                file_hashes.append(sha)
-                src_ref = f"nhb:{fp.name} [sha256:{sha[:12]}]"
-                raw = read_tabular_file(fp)
-                fix_flag = is_fixture or ("fixture" in fp.name.lower())
-                records.extend(parse_nhb_residex_rows(raw, source_ref=src_ref, is_fixture=fix_flag))
+            bundle = _read_bulk_directory(folder, "nhb", parse_nhb_residex_rows, is_fixture=is_fixture)
             return ConnectorResult(
                 source_slug=self.slug,
                 connection_status="connected",
-                records=records,
-                metadata={"files_parsed": [f.name for f in files], "sha256": file_hashes, "row_count": len(records)},
+                records=bundle["records"],
+                metadata={
+                    "files_parsed": [f.name for f in bundle["files"]],
+                    "sha256": bundle["sha256"],
+                    "file_checksums": bundle["file_checksums"],
+                    "row_count": len(bundle["records"]),
+                },
             )
         except Exception as exc:
             return ConnectorResult(
@@ -204,7 +224,7 @@ class DataGovInConnector(BaseConnector):
             metadata={"env_var": "DATA_GOV_IN_API_KEY", "note": "Specify resource_id to fetch"},
         )
 
-    def fetch(self, resource_id: Optional[str] = None, limit: int = 25) -> ConnectorResult:
+    def fetch(self, resource_id: Optional[str] = None, limit: int = 25, offset: int = 0) -> ConnectorResult:
         settings = get_settings()
         if not settings.DATA_GOV_IN_API_KEY:
             return self.check_health()
@@ -216,9 +236,16 @@ class DataGovInConnector(BaseConnector):
                 error_message="Valid OGD resource_id is required before querying data.gov.in.",
             )
         try:
+            timeout_sec = float(getattr(settings, "REQUEST_TIMEOUT_SECONDS", 10) or 10)
             resp = self.http_get_with_retry(
                 f"{self.base_url}{clean_rid}",
-                params={"api-key": settings.DATA_GOV_IN_API_KEY, "format": "json", "limit": min(max(1, limit), 500)},
+                params={
+                    "api-key": settings.DATA_GOV_IN_API_KEY,
+                    "format": "json",
+                    "limit": min(max(1, limit), 500),
+                    "offset": max(0, int(offset)),
+                },
+                timeout=timeout_sec,
             )
             payload = resp.json()
             if not isinstance(payload, dict) or not isinstance(payload.get("records"), list):
@@ -266,42 +293,57 @@ class MOSPIConnector(BaseConnector):
     def check_health(self, data_dir: Optional[Path] = None) -> ConnectorResult:
         folder = data_dir or self.default_dir
         files = _discover_workbooks(folder)
-        if not files:
+        settings = get_settings()
+        if not files and not getattr(settings, "MOSPI_API_TOKEN", ""):
             return ConnectorResult(
                 source_slug=self.slug,
                 connection_status="adapter_only",
                 error_message=(
-                    f"MOSPI eSankhyiki requires dataset export files; no CSV/XLSX files found in {folder.as_posix()}/."
+                    f"MOSPI eSankhyiki requires dataset export files or MOSPI_API_TOKEN; "
+                    f"no CSV/XLSX/JSON files found in {folder.as_posix()}/."
                 ),
-                metadata={"integration_mode": "official_csv_adapter", "url": self.base_url, "watch_dir": str(folder)},
+                metadata={"integration_mode": "official_csv_adapter", "url": self.base_url, "watch_dir": str(folder), "env_var": "MOSPI_API_TOKEN"},
             )
         return ConnectorResult(
             source_slug=self.slug,
             connection_status="configured_ready",
-            metadata={"integration_mode": "official_csv_adapter", "file_count": len(files), "files": [f.name for f in files]},
+            metadata={
+                "integration_mode": "official_csv_adapter" if files else "official_rest_api",
+                "file_count": len(files),
+                "files": [f.name for f in files],
+                "token_configured": bool(getattr(settings, "MOSPI_API_TOKEN", "")),
+            },
         )
 
     def fetch(self, data_dir: Optional[Path] = None, is_fixture: bool = False) -> ConnectorResult:
         folder = data_dir or self.default_dir
         files = _discover_workbooks(folder)
         if not files:
+            settings = get_settings()
+            token = getattr(settings, "MOSPI_API_TOKEN", "")
+            if not token:
+                return ConnectorResult(
+                    source_slug=self.slug,
+                    connection_status="auth_required" if data_dir is None else "adapter_only",
+                    error_message=(
+                        f"MOSPI eSankhyiki requires MOSPI_API_TOKEN or local export files in {folder.as_posix()}/."
+                    ),
+                    metadata={"env_var": "MOSPI_API_TOKEN", "endpoint": "https://api.mospi.gov.in/api/getCPIIndex"},
+                )
             return self.check_health(data_dir=folder)
 
-        records: List[Dict[str, Any]] = []
-        file_hashes: List[str] = []
         try:
-            for fp in files:
-                sha = file_sha256(fp)
-                file_hashes.append(sha)
-                src_ref = f"mospi:{fp.name} [sha256:{sha[:12]}]"
-                raw = read_tabular_file(fp)
-                fix_flag = is_fixture or ("fixture" in fp.name.lower())
-                records.extend(parse_mospi_cpi_rows(raw, source_ref=src_ref, is_fixture=fix_flag))
+            bundle = _read_bulk_directory(folder, "mospi", parse_mospi_cpi_rows, is_fixture=is_fixture)
             return ConnectorResult(
                 source_slug=self.slug,
                 connection_status="connected",
-                records=records,
-                metadata={"files_parsed": [f.name for f in files], "sha256": file_hashes, "row_count": len(records)},
+                records=bundle["records"],
+                metadata={
+                    "files_parsed": [f.name for f in bundle["files"]],
+                    "sha256": bundle["sha256"],
+                    "file_checksums": bundle["file_checksums"],
+                    "row_count": len(bundle["records"]),
+                },
             )
         except Exception as exc:
             return ConnectorResult(

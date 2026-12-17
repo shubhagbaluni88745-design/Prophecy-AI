@@ -111,6 +111,11 @@ class BaseConnector(ABC):
                 self._respect_rate_limit()
                 with httpx.Client(timeout=timeout, follow_redirects=False) as client:
                     resp = client.get(url, params=params, headers=req_headers)
+                    if resp.status_code == 429 and attempt < self.max_retries:
+                        retry_after = resp.headers.get("Retry-After", "1")
+                        wait_sec = min(5.0, float(retry_after)) if retry_after.isdigit() else 1.0 * (2**attempt)
+                        time.sleep(wait_sec)
+                        continue
                     resp.raise_for_status()
                     return resp
             except Exception as exc:

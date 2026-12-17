@@ -163,7 +163,9 @@ def parse_rbi_hpi_rows(
         return parsed
 
     sample_keys = {str(k).strip().lower() for k in raw_rows[0].keys()}
-    is_long = bool({"index_value", "value", "hpi"} & sample_keys) and bool({"city", "city_name", "centre"} & sample_keys)
+    is_long = bool({"index_value", "value", "hpi"} & sample_keys) and bool(
+        {"city", "city_name", "centre", "index_series", "geography"} & sample_keys
+    )
 
     for idx, row in enumerate(raw_rows, start=1):
         lm = _lower_key_map(row)
@@ -173,7 +175,11 @@ def parse_rbi_hpi_rows(
         base_period = str(_pick(lm, "base_period", "base_year") or "FY 2022-23 = 100")
 
         if is_long:
-            city_raw = _pick(lm, "city", "city_name", "centre")
+            city_raw = _pick(lm, "city", "city_name", "centre", "geography")
+            if not city_raw:
+                series_hint = f"{_pick(lm, 'index_series') or ''} {_pick(lm, 'index_name') or ''}".lower()
+                if "all_india" in series_hint or "all-india" in series_hint:
+                    city_raw = "All-India"
             val = _safe_float(_pick(lm, "index_value", "value", "hpi"))
             yoy = _safe_float(_pick(lm, "yoy_change_pct", "yoy_pct", "yoy"))
             prop_cat = str(_pick(lm, "property_category", "segment") or "residential").strip().lower()
