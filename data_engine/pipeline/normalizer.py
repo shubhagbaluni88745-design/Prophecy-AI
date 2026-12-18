@@ -115,15 +115,20 @@ def normalize_period_date(raw_value: Any) -> Optional[date]:
     s = str(raw_value).strip()
     if not s:
         return None
+    # Strip trailing provisional / footnote markers like Q2.2026-27(P)**
+    s = re.sub(r"\s*(?:\([PpRr]\))?\s*\*+$", "", s).strip()
+    s = re.sub(r"\s*\([PpRr]\)$", "", s).strip()
+    if not s:
+        return None
 
-    # Fiscal quarter patterns: Q2:2025-26, Q4 2025-26, Q1:FY26, Q2 FY2026-27
-    m_fy = re.match(r"^Q([1-4])\s*[:\- ]?\s*(?:FY\s*)?(\d{4})\s*-\s*\d{2,4}$", s, re.IGNORECASE)
+    # Fiscal quarter patterns: Q2:2025-26, Q4 2025-26, Q1.2022-23, Q1:FY26, Q2 FY2026-27
+    m_fy = re.match(r"^Q([1-4])\s*[:.\- ]?\s*(?:FY\s*)?(\d{4})\s*-\s*\d{2,4}$", s, re.IGNORECASE)
     if m_fy:
         q, start_yr = m_fy.group(1), int(m_fy.group(2))
         yr_offset, mo = FY_QUARTER_MONTH[q]
         return date(start_yr + yr_offset, mo, 1)
 
-    m_fy_short = re.match(r"^Q([1-4])\s*[:\- ]?\s*FY\s*(\d{2,4})$", s, re.IGNORECASE)
+    m_fy_short = re.match(r"^Q([1-4])\s*[:.\- ]?\s*FY\s*(\d{2,4})$", s, re.IGNORECASE)
     if m_fy_short:
         q = m_fy_short.group(1)
         fy_end = int(m_fy_short.group(2))
@@ -173,13 +178,18 @@ def resolve_state_mapping(raw_state: Optional[str], state_name_to_id: Dict[str, 
     if not cleaned:
         return {"state_id": None, "canonical_name": None, "matched": False}
     lower = re.sub(r"\s+", " ", cleaned.lower())
-    canonical = STATE_SYNONYM_MAP.get(lower)
-    if canonical:
-        sid = state_name_to_id.get(canonical)
-        return {"state_id": sid, "canonical_name": canonical, "matched": sid is not None}
     for sname, sid in state_name_to_id.items():
         if sname.lower() == lower:
             return {"state_id": sid, "canonical_name": sname, "matched": True}
+    canonical = STATE_SYNONYM_MAP.get(lower)
+    if canonical:
+        sid = state_name_to_id.get(canonical)
+        if sid is not None:
+            return {"state_id": sid, "canonical_name": canonical, "matched": True}
+    if lower in {"delhi", "delhi nct", "delhi (nct)", "nct of delhi"}:
+        for alt in ("Delhi (NCT)", "Delhi"):
+            if alt in state_name_to_id:
+                return {"state_id": state_name_to_id[alt], "canonical_name": alt, "matched": True}
     return {"state_id": None, "canonical_name": None, "matched": False}
 
 

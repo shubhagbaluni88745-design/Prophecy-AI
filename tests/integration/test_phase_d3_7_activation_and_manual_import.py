@@ -251,3 +251,60 @@ def test_d3_7_manual_import_api_rbac_and_read_only_ops(client: TestClient):
         assert "credential_requirements" in ops
         for c in ops["credential_requirements"]:
             assert set(c.keys()) >= {"env_var", "source_slug", "is_configured"}
+
+
+def test_d3_8_rbi_webi_multisection_xlsx_and_mospi_api_json_parsers(tmp_path: Path):
+    from datetime import date
+    from data_engine.connectors.bulk_parsers import parse_mospi_cpi_rows, parse_rbi_hpi_rows, read_json_rows
+    from data_engine.pipeline.normalizer import normalize_period_date, resolve_state_mapping
+
+    assert normalize_period_date("Q1.2022-23") == date(2022, 6, 1)
+    assert normalize_period_date("Q2.2026-27(P)**") == date(2026, 9, 1)
+    assert resolve_state_mapping("Delhi", {"Delhi (NCT)": 1})["state_id"] == 1
+
+    # Multi-section RBI SAP WebI XLSX layout
+    rbi_xlsx = tmp_path / "rbi_webi_multisection.xlsx"
+    _write_minimal_xlsx(
+        rbi_xlsx,
+        ["", "House Price Index"],
+        [
+            ["", "Base Year : 2010-11 = 100", "", ""],
+            ["", "", "Ahmedabad", "All India"],
+            ["", "Q1.2022-23", "317.67", "296.61"],
+            ["", "Base Year : 2022-23 = 100#", "", ""],
+            ["", "", "Ahmedabad", "All India"],
+            ["", "Q1.2022-23", "96.74", "97.98"],
+            ["", "Q3.2024-25(P)**", "113.54", "111.60"],
+        ],
+    )
+    with SessionLocal() as db:
+        res = execute_manual_official_import(
+            db, source_slug="rbi_dbie", dataset_key="rbi_dbie_hpi_18_cities", file_path=rbi_xlsx, dry_run=True, is_fixture=True
+        )
+        assert res["outcome_status"] == "success"
+        assert res["records_fetched"] == 6
+        assert res["records_accepted"] + res["records_deduplicated"] == 6
+        assert res["records_quarantined"] == 0
+
+    # MoSPI API JSON envelope with separate `year` / `month_code` / `baseyear`
+    mospi_api_json = tmp_path / "mospi_api_cpi.json"
+    mospi_api_json.write_text(
+        json.dumps(
+            {
+                "data": [
+                    {"baseyear": "2012", "year": 2025, "month_code": 12, "month": "December", "state": "Karnataka", "sector": "Urban", "index": "194.2"},
+                    {"baseyear": "2012", "year": 2025, "month_code": 12, "month": "December", "state": "Karnataka", "sector": "Combined", "index": None},
+                ],
+                "msg": "Data fetched successfully",
+                "statusCode": True,
+            }
+        ),
+        encoding="utf-8",
+    )
+    parsed_mospi = parse_mospi_cpi_rows(read_json_rows(mospi_api_json), source_ref="test_mospi", is_fixture=True)
+    assert len(parsed_mospi) == 2
+    assert parsed_mospi[0]["period_date"] == date(2025, 12, 1)
+    assert parsed_mospi[0]["value"] == 194.2
+    assert parsed_mospi[0]["unit"] == "index_2012_100"
+    assert parsed_mospi[1]["value"] is None
+    assert parse_rbi_hpi_rows([{"quarter": "Q2.2026-27(P)**", "city": "Jaipur", "index_value": "152.92", "is_fixture": "true"}], source_ref="test_rbi")[0]["period_date"] == date(2026, 9, 1)

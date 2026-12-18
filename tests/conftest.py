@@ -17,10 +17,13 @@ TEST_DB_PATH = TEST_TMP_DIR / "test_prophecy.db"
 TEST_MLFLOW_PATH = TEST_TMP_DIR / "test_mlflow.db"
 TEST_ARTIFACTS_DIR = TEST_TMP_DIR / "artifacts"
 TEST_ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
+TEST_RAW_DIR = TEST_TMP_DIR / "raw"
+TEST_RAW_DIR.mkdir(parents=True, exist_ok=True)
 
 os.environ["DATABASE_URL"] = f"sqlite:///{TEST_DB_PATH.as_posix()}"
 os.environ["MLFLOW_TRACKING_URI"] = f"sqlite:///{TEST_MLFLOW_PATH.as_posix()}"
 os.environ["MODEL_ARTIFACTS_DIR"] = str(TEST_ARTIFACTS_DIR)
+os.environ["DATA_RAW_DIR"] = str(TEST_RAW_DIR)
 os.environ["RATE_LIMIT_DEFAULT"] = "1000/minute"
 os.environ["RATE_LIMIT_AGENT"] = "1000/minute"
 

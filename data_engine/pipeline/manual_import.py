@@ -195,11 +195,52 @@ def execute_manual_official_import(
                 city_name=city_name,
                 start_date=start_date,
                 end_date=end_date,
+                batch_size=500,
+                max_batches=20,
                 local_file_path=safe_path,
                 dry_run=dry_run,
                 is_fixture=is_fixture,
             ),
         )
+        total_fetched = int(bf.get("fetched", 0))
+        total_accepted = int(bf.get("accepted", 0))
+        total_deduplicated = int(bf.get("deduplicated", 0))
+        total_quarantined = int(bf.get("quarantined", 0))
+        total_conflicting = int(bf.get("conflicting", 0))
+        total_source = int(bf.get("total_source_rows", total_fetched) or total_fetched)
+        cursor = int(bf.get("cursor_offset", 0) or 0)
+        while bf.get("status") not in {"quarantined", "no_relevant_records", "auth_required", "access_restricted", "unavailable"} and cursor < total_source and int(bf.get("fetched", 0)) > 0:
+            bf = run_controlled_backfill(
+                db,
+                BackfillRequest(
+                    dataset_key=dataset_key,
+                    geographic_scope="city" if city_name else ("state" if state_name else ds_row.geographic_resolution if ds_row.geographic_resolution in {"national", "state", "city"} else "national"),
+                    state_name=state_name,
+                    city_name=city_name,
+                    start_date=start_date,
+                    end_date=end_date,
+                    batch_size=500,
+                    max_batches=20,
+                    resume_from_run_id=bf.get("run_id"),
+                    local_file_path=safe_path,
+                    dry_run=dry_run,
+                    is_fixture=is_fixture,
+                ),
+            )
+            total_fetched += int(bf.get("fetched", 0))
+            total_accepted += int(bf.get("accepted", 0))
+            total_deduplicated += int(bf.get("deduplicated", 0))
+            total_quarantined += int(bf.get("quarantined", 0))
+            total_conflicting += int(bf.get("conflicting", 0))
+            new_cursor = int(bf.get("cursor_offset", cursor) or cursor)
+            if new_cursor <= cursor:
+                break
+            cursor = new_cursor
+        bf["fetched"] = total_fetched
+        bf["accepted"] = total_accepted
+        bf["deduplicated"] = total_deduplicated
+        bf["quarantined"] = total_quarantined
+        bf["conflicting"] = total_conflicting
     except Exception as exc:
         err_msg = str(exc)
         db.add(

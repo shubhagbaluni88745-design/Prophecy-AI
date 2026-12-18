@@ -769,6 +769,7 @@ def run_controlled_backfill(db: Session, req: BackfillRequest) -> Dict[str, Any]
         "quarantined": quarantined,
         "conflicting": conflicting,
         "cursor_offset": new_cursor,
+        "total_source_rows": total_available,
         "resumable": interrupted and new_cursor < total_available,
         "parser_version": PARSER_VERSION,
         "schema_version": SCHEMA_VERSION,

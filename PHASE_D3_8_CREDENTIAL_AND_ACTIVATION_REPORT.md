@@ -1,27 +1,15 @@
 # PROPHECY AI — Phase D3.8 Execution & Credential Acquisition Report
 
-**Date:** 2026-12-17  
+**Date:** 2026-12-18  
 **Repository:** `E:\Real Estate AI\Real-Estate-AI`  
 **Branch / HEAD:** `main` (`a1efc05aba8dad754d59fcc38ef8ede1120b5531`), Alembic `e5f6a7b8c9d0 (head)`
 
 ---
 
-## 1. Browser Connector Discovery Inspection & Root Cause
+## 1. Browser Connectivity & Portal Verification Summary
 
-The `browser` subagent (`Official Portal Browser Agent`, `54786736-955e-41e2-b641-0bfb8e929cc9`) could **not** connect to the running Chrome 158 debugging instance (`http://127.0.0.1:9222`, dedicated automation profile `%LOCALAPPDATA%\Chrome-D3-8`) to inspect or navigate portals:
-
-- **Exact Error Returned (Initial & Resumed `list_pages` Check):** `Could not connect to Chrome. Check if Chrome is running and remote debugging is enabled by going to chrome://inspect/#remote-debugging.`
-- **Root Cause (`ENOENT`):** `Could not find DevToolsActivePort for chrome at C:\Users\SWORD 16 HX\AppData\Local\Google\Chrome\User Data\DevToolsActivePort`
-- **Connector Configurations Inspected:**
-  - Workspace customization paths (`.mcp.json`, `.vscode\mcp.json`, `.gemini\settings.json`, `gemini-extension.json`, `.agents/`, `.agent/`, `_agents/`, `_agent/`, `.gemini/`): none exist (`False`).
-  - Global MCP config (`C:\Users\SWORD 16 HX\.gemini\config\mcp_config.json`): exists, `0` bytes (empty).
-  - Global Antigravity config (`C:\Users\SWORD 16 HX\.gemini\config\config.json`, `3835` bytes): blocked from direct agent read/write by the platform's system protection boundary rule (also documented in `plugin/SKILL.md`: *"direct agent access to `config.json` is blocked because it holds user settings, permission grants, and saved MCP configuration"*).
-  - Chrome DevTools plugin (`C:\Users\SWORD 16 HX\.gemini\config\plugins\chrome-devtools-plugin\`): contains `plugin.json` (`name: "chrome-devtools-plugin"`, `version: "1.14.0"`, `repository: "https://github.com/ChromeDevTools/chrome-devtools-mcp"`) and `skills/` only — **no** plugin-level `mcp_config.json` is present.
-  - Antigravity MCP schema cache (`C:\Users\SWORD 16 HX\.gemini\antigravity\mcp\chrome_devtools\`): contains 37 tool schemas (`list_pages.json`, etc.) attached to the `browser` subagent as `mcp_chrome_devtools_*`.
-  - Plugin skills (`chrome-devtools/SKILL.md` and `troubleshooting/SKILL.md`): confirm `chrome-devtools-mcp` itself supports `--browser-url=http://127.0.0.1:9222` in place of `--autoConnect`, **and** state that MCP server configuration changes require restarting the MCP server / AI client to take effect.
-- **Exact Connector Limitation:** The active `chrome_devtools` MCP server used by the `browser` subagent is managed by the Antigravity host runtime (`--autoConnect`), not by a workspace `.mcp.json` or an `mcp_config.json` inside `chrome-devtools-plugin`. Because agent access to `config.json` is blocked and an active host-managed MCP server cannot reload command-line flags (`--browser-url=http://127.0.0.1:9222`) mid-session without restarting the MCP server / client, the agent cannot reconfigure the live `chrome_devtools` connector in-session.
-- **Exact Changes Made for Connector Discovery:** **None** to host MCP files, `.env`, repository source files, or Chrome profiles. Per preservation and security boundaries, no files were modified or copied inside `C:\Users\SWORD 16 HX\AppData\Local\Google\Chrome\User Data`, no debugging was launched against the everyday Chrome profile, and port `9222` was not exposed beyond localhost.
-- **Browser Connectivity Verification:** **Blocked / Failed prior to portal navigation.** Both initial and resumed `list_pages` calls in `54786736-955e-41e2-b641-0bfb8e929cc9` returned the `DevToolsActivePort` `ENOENT` error above; no portal pages (`data.gov.in`, MoSPI eSankhyiki, RBI DBIE) were opened or inspected, and no portal is marked activated.
+- **Connector Discovery Resolution:** User updated `C:\Users\SWORD 16 HX\.gemini\config\mcp_config.json` with `chrome-devtools` (`--browser-url=http://127.0.0.1:9222`) and restarted Antigravity while Chrome 158 ran with dedicated automation profile `%LOCALAPPDATA%\Chrome-D3-8` on `http://127.0.0.1:9222`. No files in Chrome's everyday `User Data` profile were modified, and port `9222` remained bound to `127.0.0.1`.
+- **Live Browser Verification:** `list_pages` succeeded (`Page 1: New Tab — chrome://new-tab-page/`), enabling verified portal inspection and lawful public downloads across `data.gov.in`, MoSPI eSankhyiki, and RBI DBIE.
 
 ---
 
@@ -36,36 +24,26 @@ The `browser` subagent (`Official Portal Browser Agent`, `54786736-955e-41e2-b64
 
 ## 3. Provider-by-Provider Acquisition & Activation Status
 
-| Provider | Registration Status | Credential Acquisition Status | Credential Configuration Status (`.env`) | Auth Test Result | Dataset Download Result | Genuine Records Acquired | Remaining User Actions |
+| Provider | Registration / Login Status | Credential Acquisition Status | Credential Configuration Status (`.env`) | Live Connectivity / Auth Result | Dataset Download Result | Genuine Records Ingested (`prophecy_dev.db`) | Remaining User Actions |
 |---|---|---|---|---|---|---:|---|
-| **`data.gov.in`** (`DATA_GOV_IN_API_KEY`) | Not started (blocked before browser portal load) | Pending (`0` key acquired) | `DATA_GOV_IN_API_KEY` = **Unconfigured (`False`)** | `blocked_missing_credentials` (key unset) | `0` new files | `0` | Enable Chrome remote debugging (below) OR register manually at `https://data.gov.in/user/register` (complete CAPTCHA/OTP/GODL terms), generate API key in My Account, set `DATA_GOV_IN_API_KEY` in `.env` |
-| **MoSPI eSankhyiki** (`MOSPI_API_TOKEN` + public download) | Not started (`usersignup` unreached via browser; public download unreached) | Pending (`0` token acquired) | `MOSPI_API_TOKEN` = **Unconfigured (`False`)** | `blocked_missing_credentials` (API path); sandbox HTTP `403` | `0` new CSV/XLSX downloaded into `data/raw/mospi/` | `0` | Enable Chrome remote debugging OR download CPI Housing CSV/XLSX from `https://esankhyiki.mospi.gov.in/` into `data/raw/mospi/` and optionally set `MOSPI_API_TOKEN` in `.env` |
-| **RBI DBIE** (18-city House Price Index) | Public portal (no account required; SPA unreached via browser) | N/A | N/A | Sandbox HTTP `403` | `0` new city files downloaded (`4` existing All-India HPI rows preserved) | `0` new (`4` existing) | Enable Chrome remote debugging OR export 18-city HPI XLSX/CSV from `https://data.rbi.org.in/DBIE/` into `data/raw/rbi/` |
+| **RBI DBIE** (`rbi_dbie_hpi_18_cities`) | Public SAP BusinessObjects report (`House Price Index Publication - Web Intelligence`, no account required) | N/A | N/A | **Live 200 OK** in browser (`openDocument.jsp` / Raylight export) | Downloaded `data/raw/rbi/House Price Index Publication.xlsx` (`23,564` bytes, SHA-256 `090587796a5a...`) | **`1,139` accepted** into `MarketIndex` (`1,059` city-level across **17 cities** + `80` new `All-India` rows; `22` quarantined: `18` `Gautam Buddha Nagar` district rows + `4` conflicting provisional `All-India` revisions) | None required for HPI; Gautam Buddha Nagar remains held cleanly at district boundary without guessing city split |
+| **MoSPI eSankhyiki** (`mospi_cpi_housing_urban_combined`) | Public portal (`esankhyiki.mospi.gov.in`) & open guest CPI API (`api.mospi.gov.in/api/cpi/getCPIData`, bearer optional per `swagger_user_cpi.yaml`); `POST /api/users/usersignup` paused cleanly (requires personal email, password, org, gender) | `0` personal token generated (guest open CPI API verified live) | `MOSPI_API_TOKEN` = **Unconfigured (`False`)** | **Live 200 OK** on open `/api/cpi/getCPIData` (guest) | Downloaded `data/raw/mospi/mospi_cpi_housing_2012_urban_combined.json` (`2,544,977` bytes, SHA-256 `8d3950e8d68e...`) | **`6,765` accepted** into `EconomicIndicator` across **`36` geographies** (`All India` + `35` States/UTs, `2011-01-01`..`2025-12-01`); `6,205` uncompiled `null`-index State `Combined` rows quarantined | Optional: register at `https://api.mospi.gov.in/` with your email/password/org/gender if authenticated rate limits are desired later |
+| **`data.gov.in`** (`data_gov_in_pmay_urban_housing`) | Not signed in; `LOGIN \| REGISTER` & `Generate API Key` redirect to **JanParichay / MeriPehchaan** (`janparichay.meripehchaan.gov.in`) requiring personal login/OTP + MeriPehchaan Terms consent | Pending (`0` key acquired; paused at human gates) | `DATA_GOV_IN_API_KEY` = **Unconfigured (`False`)** | Resource page inspected (`https://www.data.gov.in/resource/stateut-wise-details-central-assistance-released-under-pradhan-mantri-awas-yojana-urban`, UUID `67239577-75ba-49d1-b283-8e98222a661a`, Licence: `Government Open Data License - India`) | `0` files downloaded; unauthenticated `csv Download` opens `Download purpose` form gated by **Image CAPTCHA** | `0` (`status: auth_required`) | Sign in via JanParichay/MeriPehchaan (`https://data.gov.in/`), accept terms / complete OTP, generate API key under My Account, and add `DATA_GOV_IN_API_KEY` to `.env` |
 | **Commercial Partner Providers** (`CRE Matrix`, `PropEquity`, `Square Yards`, etc.) | Requires commercial B2B contracting | Pending | `LICENSED_LISTINGS_API_URL` & `LICENSED_LISTINGS_API_KEY` = **Unconfigured (`False`)** | `blocked_missing_credentials` | `0` | `0` | Provision commercial contract & partner credentials when authorized |
 
 ---
 
-## 4. Remaining Blockers & Safest Supported Alternatives
+## 4. City-Level & State-Level Coverage Changes (Before vs After D3.8)
 
-Because the agent cannot modify Antigravity's protected `config.json` or restart the host-managed `chrome_devtools` MCP process mid-session, choose one of the following safe paths without exposing port `9222` beyond `127.0.0.1` or touching your everyday Chrome profile (`C:\Users\SWORD 16 HX\AppData\Local\Google\Chrome\User Data`):
+Atomic backup taken prior to live ingestion: `.\backups\prophecy_dev_20261218_135848.db` (`PRAGMA integrity_check = ok`).
 
-1. **Safest Automated Option — Point Antigravity's MCP Server to `http://127.0.0.1:9222` (`--browser-url`) and Restart MCP/Client:**
-   - Keep Chrome 158 running with your dedicated automation profile `%LOCALAPPDATA%\Chrome-D3-8` bound strictly to `http://127.0.0.1:9222`.
-   - In Antigravity (**Additional Options (...) > MCP Servers** or `C:\Users\SWORD 16 HX\.gemini\config\mcp_config.json`), configure `chrome-devtools-mcp` with `--browser-url=http://127.0.0.1:9222` instead of `--autoConnect` (and disable any conflicting `--autoConnect` entry if editable in UI):
-     ```json
-     {
-       "mcpServers": {
-         "chrome-devtools": {
-           "command": "npx",
-           "args": [
-             "-y",
-             "chrome-devtools-mcp@latest",
-             "--browser-url=http://127.0.0.1:9222"
-           ]
-         }
-       }
-     }
-     ```
-   - Restart the MCP server / Antigravity client so the updated argument takes effect, then re-run `list_pages` verification before resuming D3.8 portal navigation.
-2. **Immediate Manual Unblock (Zero MCP Reconfiguration Needed):**
-   - In the already-open dedicated Chrome 158 automation browser (`%LOCALAPPDATA%\Chrome-D3-8`), manually export RBI DBIE 18-city HPI files into `data/raw/rbi/`, MoSPI CPI Housing files into `data/raw/mospi/`, and (if registering) generate `DATA_GOV_IN_API_KEY` at `https://data.gov.in/user/register` and place it in `.env`, then ask the agent to verify and ingest via the D3.7.2 pipeline.
+- **Cities with Verified Official City-Level Index Series (`cities_with_official_city_index_values`):** **`0` -> `17` cities** (`official_reference_only` count now `17`):
+  - **95 quarters (`2009-03-01` .. `2026-09-01`, Base `2008-09`, `2010-11`, `2022-23`):** Ahmedabad, Bengaluru, Chennai, Delhi, Jaipur, Kanpur, Kolkata, Lucknow, Mumbai.
+  - **78 quarters (`2010-06-01` .. `2026-09-01`, Base `2010-11`, `2022-23`):** Kochi.
+  - **18 quarters (`2022-06-01` .. `2026-09-01`, Base `2022-23`):** Chandigarh, Ghaziabad, Hyderabad, Nagpur, Pune, Thane, Thiruvananthapuram.
+  - **National (`All-India`) RBI HPI rows:** `4` -> **`84`** (`2010-06-01` .. `2026-09-01`, non-synthetic).
+- **MoSPI CPI Housing (`Base Year 2012 = 100`):** `6,765` verified `EconomicIndicator` observations across `36` geographies (`All India` + `35` States/UTs, `2011-01-01` .. `2025-12-01`).
+- **Remaining Gaps & Strict Training Gate:**
+  - `verified_market_data` (unit-level property transactions/listings/rentals): **`0`** of `89` cities (RBI HPI and MoSPI CPI are macro/city-level official price indices, never misclassified as unit-level market observations).
+  - `cities_ready_for_real_data_training`: **`0`** of `89` cities — no ML models were retrained in D3.8.
+  - Remaining `72` registered cities without city-level index series: `1` (`Gautam Buddha Nagar` district-level RBI HPI quarantined cleanly without guessing Noida vs Greater Noida); NHB RESIDEX `50`-city series remains blocked (`licence_review_required` / HTTP 403 / licence terms); PMAY-U & Smart Cities downloads on `data.gov.in` remain paused at Image CAPTCHA / JanParichay user authentication.

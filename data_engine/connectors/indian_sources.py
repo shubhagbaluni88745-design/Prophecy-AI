@@ -54,13 +54,20 @@ def _read_bulk_directory(
     }
 
 
+def _raw_subdir(name: str) -> Path:
+    return Path(get_settings().DATA_RAW_DIR) / name
+
+
 class RBIDbieConnector(BaseConnector):
     slug = "rbi_dbie"
     name = "RBI Database on Indian Economy (DBIE)"
     category = "official_macro_index"
     base_url = "https://data.rbi.org.in/DBIE/"
     auth_required = False
-    default_dir = Path("data/raw/rbi")
+
+    @property
+    def default_dir(self) -> Path:
+        return _raw_subdir("rbi")
     license_notes = (
         "Reserve Bank of India public statistical portal (HPI All-India & 18-city quarterly index, "
         "Repo Rate, Housing Credit). Attribution to RBI required; ingests CSV/XLSX bulk exports."
@@ -188,7 +195,10 @@ class NHBResidexConnector(BaseConnector):
     category = "official_housing_index"
     base_url = "https://residex.nhbonline.org.in/"
     auth_required = False
-    default_dir = Path("data/raw/nhb")
+
+    @property
+    def default_dir(self) -> Path:
+        return _raw_subdir("nhb")
     license_notes = (
         "National Housing Bank official quarterly HPI@Assessment and HPI@Market Prices across 50 Indian cities "
         "(including Visakhapatnam and NCR). Attribution to NHB required; ingests verified quarterly workbooks."
@@ -443,7 +453,10 @@ class MOSPIConnector(BaseConnector):
     category = "official_macro_index"
     base_url = "https://www.mospi.gov.in/"
     auth_required = False
-    default_dir = Path("data/raw/mospi")
+
+    @property
+    def default_dir(self) -> Path:
+        return _raw_subdir("mospi")
     license_notes = (
         "MOSPI CPI Housing, Urban Inflation, and GDP Construction GVA releases under Government Open Data terms. "
         "Stored strictly as economic/housing macro indicators (never as property prices or rents)."

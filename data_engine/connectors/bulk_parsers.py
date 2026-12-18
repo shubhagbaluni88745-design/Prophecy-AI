@@ -6,6 +6,7 @@ for RBI DBIE HPI, NHB RESIDEX, and MoSPI CPI Housing bulk files.
 import csv
 import hashlib
 import json
+import re
 import xml.etree.ElementTree as ET
 import zipfile
 from datetime import date
@@ -13,6 +14,70 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from data_engine.pipeline.normalizer import normalize_period_date
+
+
+def _try_parse_rbi_webi_sections(raw_rows: List[List[str]]) -> Optional[List[Dict[str, str]]]:
+    """
+    Parses multi-section RBI DBIE SAP BusinessObjects House Price Index exports
+    (stacked `Base Year : YYYY-YY = 100` tables on a single sheet) into long dicts.
+    Returns None if the worksheet is a normal single-header tabular sheet.
+    """
+    has_base_marker = any(
+        any(cell.lower().startswith("base year :") for cell in row if cell)
+        for row in raw_rows[:20]
+    )
+    if not has_base_marker:
+        return None
+
+    out: List[Dict[str, str]] = []
+    current_base_label = "FY 2022-23 = 100"
+    current_base_slug = "2022_23"
+    current_cities: Dict[int, str] = {}
+    quarter_re = re.compile(r"^Q[1-4]\s*[:.\- ]?\s*(?:FY\s*)?\d{2,4}", re.IGNORECASE)
+
+    for row in raw_rows:
+        non_empty = [(idx, cell.strip()) for idx, cell in enumerate(row) if cell and cell.strip()]
+        if not non_empty:
+            continue
+
+        joined = " ".join(v for _, v in non_empty)
+        m_base = re.search(r"Base Year\s*:\s*([0-9]{4}-[0-9]{2})\s*=\s*100", joined, re.IGNORECASE)
+        if m_base:
+            yr_span = m_base.group(1)
+            current_base_label = f"FY {yr_span} = 100"
+            current_base_slug = yr_span.replace("-", "_")
+            current_cities = {}
+            continue
+
+        first_idx, first_val = non_empty[0]
+        if first_val.lower().startswith("note:") or first_val.lower() == "house price index":
+            continue
+
+        # Detect city header row inside a base-year block (e.g., Ahmedabad, Bangalore, ..., All India)
+        if not quarter_re.match(first_val) and len(non_empty) >= 2 and any(
+            v.lower() in {"mumbai", "delhi", "all india", "ahmedabad"} for _, v in non_empty
+        ):
+            current_cities = {idx: val for idx, val in non_empty}
+            continue
+
+        if current_cities and quarter_re.match(first_val):
+            q_raw = first_val
+            for col_idx, city_name in current_cities.items():
+                val_str = row[col_idx].strip() if col_idx < len(row) else ""
+                if not val_str:
+                    continue
+                c_slug = re.sub(r"[^A-Z0-9]+", "_", city_name.upper()).strip("_")
+                out.append(
+                    {
+                        "quarter": q_raw,
+                        "city": city_name,
+                        "index_value": val_str,
+                        "base_period": current_base_label,
+                        "index_series": f"RBI_HPI_{c_slug}_{current_base_slug}",
+                    }
+                )
+
+    return out if out else None
 
 
 def file_sha256(path: Path) -> str:
@@ -78,6 +143,9 @@ def read_xlsx_rows(path: Path) -> List[Dict[str, str]]:
 
     if len(raw_rows) < 2:
         return []
+    rbi_sections = _try_parse_rbi_webi_sections(raw_rows)
+    if rbi_sections is not None:
+        return rbi_sections
     headers = [h.strip() for h in raw_rows[0]]
     out: List[Dict[str, str]] = []
     for row in raw_rows[1:]:
@@ -305,15 +373,28 @@ def parse_mospi_cpi_rows(
         lm = _lower_key_map(row)
         geo = str(_pick(lm, "geography", "state", "region") or "All India").strip()
         sector = str(_pick(lm, "sector") or "").strip().lower()
-        pdate = normalize_period_date(_pick(lm, "period_date", "month", "period", "date"))
+        pdate = normalize_period_date(_pick(lm, "period_date", "period", "date"))
+        if pdate is None:
+            raw_month = _pick(lm, "month")
+            pdate = normalize_period_date(raw_month)
+        if pdate is None and lm.get("year") is not None:
+            yr_val = str(lm.get("year")).strip()
+            mcode = _pick(lm, "month_code")
+            mname = _pick(lm, "month")
+            if mcode is not None and str(mcode).strip().isdigit():
+                pdate = normalize_period_date(f"{yr_val}-{int(str(mcode).strip()):02d}")
+            elif mname:
+                pdate = normalize_period_date(f"{str(mname).strip()}-{yr_val}")
         pub_date = normalize_period_date(_pick(lm, "publication_date", "release_date"))
         val = _safe_float(_pick(lm, "value", "index_value", "cpi_housing", "index"))
-        geo_slug = geo.upper().replace(" ", "_").replace("-", "_")
+        geo_slug = geo.upper().replace(" ", "_").replace("-", "_").replace("&", "AND")
         sec_part = f"_{sector.upper()}" if sector in {"urban", "rural", "combined"} else ""
-        code = str(_pick(lm, "indicator_code") or f"MOSPI_CPI_HOUSING{sec_part}_{geo_slug}")
+        base_yr = str(_pick(lm, "baseyear", "base_year") or "2012").strip()
+        base_part = f"_{base_yr}" if base_yr and base_yr != "2012" else ""
+        code = str(_pick(lm, "indicator_code") or f"MOSPI_CPI_HOUSING{base_part}{sec_part}_{geo_slug}")
         sec_label = f" [{sector.title()}]" if sector else ""
         name = str(_pick(lm, "indicator_name") or f"MoSPI CPI Housing{sec_label} — {geo}")
-        unit = str(_pick(lm, "unit") or "index_2012_100").strip()
+        unit = str(_pick(lm, "unit") or f"index_{base_yr}_100").strip()
         parsed.append(
             {
                 "row_num": idx,
