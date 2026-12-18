@@ -772,9 +772,51 @@ def ensure_official_source_and_dataset_registry(db: Session) -> Dict[str, Any]:
     }
 
 
+def _parse_optional_expiry(raw_val: Any) -> Optional[datetime]:
+    if not raw_val:
+        return None
+    s = str(raw_val).strip()
+    if not s:
+        return None
+    try:
+        if len(s) == 10 and s[4] == "-" and s[7] == "-":
+            d = date.fromisoformat(s)
+            return datetime(d.year, d.month, d.day, 23, 59, 59, tzinfo=timezone.utc)
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def get_dataset_authorization_state(dataset: OfficialDataset) -> Dict[str, Any]:
+    """Computes live licence/expiry/revocation and storage vs commercial usage state for an OfficialDataset."""
+    meta = dataset.metadata_json if isinstance(dataset.metadata_json, dict) else {}
+    exp_raw = meta.get("license_expires_at") or meta.get("expires_at")
+    exp_dt = _parse_optional_expiry(exp_raw)
+    is_expired = bool(exp_dt is not None and exp_dt <= _utcnow()) or dataset.license_status == "expired"
+    is_revoked = bool(meta.get("revoked_at")) or dataset.license_status == "revoked"
+    permitted = bool(
+        dataset.approved_for_ingestion
+        and dataset.license_status == "verified"
+        and not is_expired
+        and not is_revoked
+    )
+    allow_storage = bool(meta.get("allow_storage", permitted))
+    allow_commercial_use = bool(meta.get("allow_commercial_use", False)) and permitted
+    return {
+        "permitted": permitted,
+        "is_expired": is_expired,
+        "is_revoked": is_revoked,
+        "license_expires_at": exp_raw,
+        "allow_storage": allow_storage,
+        "allow_commercial_use": allow_commercial_use,
+        "licensing_evidence": meta.get("licensing_evidence"),
+    }
+
+
 def is_ingestion_permitted(dataset: OfficialDataset) -> bool:
-    """Licence and permission gate: blocks ingestion if licence is restricted or unverified."""
-    return bool(dataset.approved_for_ingestion and dataset.license_status == "verified")
+    """Licence and permission gate: blocks ingestion if licence is restricted, unverified, expired, or revoked."""
+    return bool(get_dataset_authorization_state(dataset)["permitted"])
 
 
 def attempt_lawful_dataset_acquisition(
@@ -800,10 +842,18 @@ def attempt_lawful_dataset_acquisition(
     started = _utcnow()
     settings = get_settings()
 
-    # Check if already blocked by licence or credentials
-    if not is_ingestion_permitted(ds_row):
-        status = "access_restricted" if ds_row.license_status == "restricted" else "auth_required"
-        msg = f"Licence gate blocked ingestion ({ds_row.license_status}): {ds_row.permitted_use}"
+    # Check if already blocked by licence, expiry, revocation, or credentials
+    auth_state = get_dataset_authorization_state(ds_row)
+    if not auth_state["permitted"]:
+        status = (
+            "access_restricted"
+            if ds_row.license_status in {"restricted", "expired", "revoked"} or auth_state["is_expired"] or auth_state["is_revoked"]
+            else "auth_required"
+        )
+        msg = (
+            f"Licence gate blocked ingestion (license_status={ds_row.license_status}, "
+            f"expired={auth_state['is_expired']}, revoked={auth_state['is_revoked']}): {ds_row.permitted_use}"
+        )
         attempt = AcquisitionAttempt(
             dataset_id=ds_row.id,
             source_id=ds_row.source_id,
@@ -1169,10 +1219,16 @@ def register_authorized_dataset(
     dataset_url: str = "https://partner-feed.authorized.local",
     license_status: str = "verified",
     approved_for_ingestion: bool = True,
+    licensing_evidence: Optional[str] = None,
+    allow_storage: bool = True,
+    allow_commercial_use: bool = False,
+    license_expires_at: Optional[str] = None,
+    revocation_reason: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Admin workflow to register or authorize a verified external/partner dataset under an existing DataSource.
-    Enforces non-empty licensing & attribution documentation and blocks restricted/unverified licences from auto-approval.
+    Enforces non-empty licensing & attribution documentation, storage vs commercial use separation,
+    and blocks restricted/unverified/expired/revoked licences from approval.
     """
     ensure_official_source_and_dataset_registry(db)
     src = db.query(DataSource).filter(DataSource.slug == source_slug).first()
@@ -1189,15 +1245,44 @@ def register_authorized_dataset(
     }
     if data_category not in allowed_cats:
         raise ValueError(f"Unsupported data_category '{data_category}'. Allowed: {sorted(allowed_cats)}")
+    allowed_lic_statuses = {"verified", "restricted", "unverified", "expired", "revoked"}
+    if license_status not in allowed_lic_statuses:
+        raise ValueError(f"Unsupported license_status '{license_status}'. Allowed: {sorted(allowed_lic_statuses)}")
     if not license_name.strip() or not permitted_use.strip() or not attribution_text.strip():
         raise ValueError("Documented license_name, permitted_use, and attribution_text are strictly required.")
-    if license_status in {"restricted", "unverified"} and approved_for_ingestion:
+
+    parsed_url = urlparse(dataset_url.strip())
+    if parsed_url.scheme not in {"http", "https"} or not parsed_url.netloc:
+        raise ValueError("dataset_url must be a valid http:// or https:// URL.")
+
+    if license_status != "verified" and approved_for_ingestion:
         raise ValueError(
             f"Cannot mark dataset approved_for_ingestion=True while license_status='{license_status}'."
         )
 
+    exp_dt = _parse_optional_expiry(license_expires_at)
+    if license_expires_at and exp_dt is None:
+        raise ValueError("Invalid license_expires_at format (expected ISO-8601 date or datetime).")
+    if exp_dt is not None and exp_dt <= _utcnow() and approved_for_ingestion:
+        raise ValueError("Cannot mark dataset approved_for_ingestion=True with an already-expired licence date.")
+
     existing = db.query(OfficialDataset).filter(OfficialDataset.dataset_key == dataset_key).first()
     now = _utcnow()
+    prev_meta = dict(existing.metadata_json or {}) if existing and isinstance(existing.metadata_json, dict) else {}
+    new_meta = {
+        **prev_meta,
+        "licensing_evidence": (licensing_evidence or f"{license_name}: {permitted_use}")[:400],
+        "allow_storage": bool(allow_storage),
+        "allow_commercial_use": bool(allow_commercial_use),
+        "license_expires_at": license_expires_at,
+        "revoked_at": now.isoformat() if license_status == "revoked" else None,
+        "revocation_reason": revocation_reason[:240] if (revocation_reason and license_status == "revoked") else None,
+    }
+    is_perm = bool(
+        approved_for_ingestion
+        and license_status == "verified"
+        and (exp_dt is None or exp_dt > now)
+    )
     if existing:
         existing.source_id = src.id
         existing.title = title[:220]
@@ -1209,13 +1294,13 @@ def register_authorized_dataset(
         existing.license_status = license_status
         existing.permitted_use = permitted_use
         existing.attribution_text = attribution_text[:300]
-        existing.approved_for_ingestion = bool(approved_for_ingestion and license_status == "verified")
-        existing.acquisition_status = "approved_for_ingestion" if existing.approved_for_ingestion else "access_restricted"
+        existing.approved_for_ingestion = is_perm
+        existing.acquisition_status = "approved_for_ingestion" if is_perm else "access_restricted"
         existing.last_verified_at = now if license_status == "verified" else existing.last_verified_at
+        existing.metadata_json = new_meta
         row = existing
         action = "updated"
     else:
-        perm = bool(approved_for_ingestion and license_status == "verified")
         row = OfficialDataset(
             dataset_key=dataset_key[:100],
             source_id=src.id,
@@ -1233,9 +1318,10 @@ def register_authorized_dataset(
             license_status=license_status,
             permitted_use=permitted_use,
             attribution_text=attribution_text[:300],
-            approved_for_ingestion=perm,
-            acquisition_status="approved_for_ingestion" if perm else "access_restricted",
+            approved_for_ingestion=is_perm,
+            acquisition_status="approved_for_ingestion" if is_perm else "access_restricted",
             last_verified_at=now if license_status == "verified" else None,
+            metadata_json=new_meta,
             known_limitations="Ingested only via validated, provenance-enforced import.",
         )
         db.add(row)
