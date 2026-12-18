@@ -1,3 +1,4 @@
+import math
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Set
@@ -29,17 +30,17 @@ def _validate_area_and_price_bounds(
     price_label: str = "asking",
 ) -> float:
     """Shared residential unit area, carpet-ratio, INR/sqft, and unit-price consistency bounds."""
-    if price <= 0:
+    if not math.isfinite(price) or price <= 0:
         issues.append(
             ValidationIssue(
                 check_name="invalid_price",
                 severity="high",
-                details=f"Non-positive {price_label} price: {price}.",
+                details=f"Non-positive or non-finite {price_label} price: {price}.",
             )
         )
         score -= 0.5
 
-    if area < 150 or area > 50000:
+    if not math.isfinite(area) or area < 150 or area > 50000:
         issues.append(
             ValidationIssue(
                 check_name="invalid_area",
@@ -49,17 +50,17 @@ def _validate_area_and_price_bounds(
         )
         score -= 0.5
 
-    if carpet is not None and area > 0 and float(carpet) > area * 1.02:
+    if carpet is not None and area > 0 and (not math.isfinite(float(carpet)) or float(carpet) <= 0 or float(carpet) > area * 1.02):
         issues.append(
             ValidationIssue(
                 check_name="inconsistent_area_ratio",
                 severity="high",
-                details=f"Carpet area ({carpet}) exceeds built-up area ({area}).",
+                details=f"Carpet area ({carpet}) exceeds built-up area ({area}) or is non-positive.",
             )
         )
         score -= 0.35
 
-    if area > 0 and price > 0:
+    if math.isfinite(area) and math.isfinite(price) and area > 0 and price > 0:
         ppsf = price / area
         if ppsf < 1000 or ppsf > 250000:
             issues.append(
@@ -71,7 +72,7 @@ def _validate_area_and_price_bounds(
             )
             score -= 0.45
 
-        if supplied_ppsf is not None and float(supplied_ppsf) > 0:
+        if supplied_ppsf is not None and math.isfinite(float(supplied_ppsf)) and float(supplied_ppsf) > 0:
             diff_ratio = abs(float(supplied_ppsf) - ppsf) / ppsf
             if diff_ratio > 0.03:
                 issues.append(
@@ -123,6 +124,31 @@ def validate_provenance_and_licensing(
             )
         )
         score -= 0.5
+    else:
+        max_allowed = datetime.now(timezone.utc).date() + timedelta(days=1)
+        for k in observation_date_keys:
+            dt_val = record.get(k)
+            if dt_val is None:
+                continue
+            d_only = dt_val.date() if isinstance(dt_val, datetime) else dt_val
+            if hasattr(d_only, "year") and d_only > max_allowed:
+                issues.append(
+                    ValidationIssue(
+                        check_name="future_observation_date",
+                        severity="high",
+                        details=f"Observation date '{k}={d_only.isoformat()}' lies in the future.",
+                    )
+                )
+                score -= 0.5
+            elif hasattr(d_only, "year") and d_only.year < 1990:
+                issues.append(
+                    ValidationIssue(
+                        check_name="implausible_historical_date",
+                        severity="high",
+                        details=f"Observation date '{k}={d_only.isoformat()}' precedes supported 1990 floor.",
+                    )
+                )
+                score -= 0.5
 
     origin = str(record.get("data_origin") or "").strip().lower()
     ver_stat = str(record.get("verification_status") or "").strip().lower()
@@ -510,10 +536,10 @@ def validate_rental_observation(
     if monthly is None and rent_psf is None:
         issues.append(ValidationIssue("missing_rent_value", "high", "Either monthly_rent_inr or rent_per_sqft_inr is required."))
         score -= 0.5
-    if monthly is not None and (float(monthly) <= 500 or float(monthly) > 25_000_000):
+    if monthly is not None and (not math.isfinite(float(monthly)) or float(monthly) <= 500 or float(monthly) > 25_000_000):
         issues.append(ValidationIssue("rent_out_of_bounds", "high", f"Monthly rent {monthly} INR outside plausible bounds."))
         score -= 0.5
-    if rent_psf is not None and (float(rent_psf) < 5.0 or float(rent_psf) > 2500.0):
+    if rent_psf is not None and (not math.isfinite(float(rent_psf)) or float(rent_psf) < 5.0 or float(rent_psf) > 2500.0):
         issues.append(ValidationIssue("rent_psf_out_of_bounds", "high", f"Rent/sqft {rent_psf} INR outside [5, 2500]."))
         score -= 0.5
 

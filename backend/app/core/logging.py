@@ -8,7 +8,8 @@ SENSITIVE_PATTERNS = [
     re.compile(r"(Bearer\s+)[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE),
     re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
     re.compile(r"(api[_-]?key\s*[:=]\s*)['\"]?[A-Za-z0-9\-._]{8,}['\"]?", re.IGNORECASE),
-    re.compile(r"((?:password|refresh_token|access_token|secret_key|token)\s*[:=]\s*)['\"]?[^'\"\s,}]+['\"]?", re.IGNORECASE),
+    re.compile(r"([?&](?:api[-_]?key|token|access_token|secret)\s*=\s*)[^&\s'\"]+", re.IGNORECASE),
+    re.compile(r"((?:password|refresh_token|access_token|preview_token|secret_key|token)\s*[:=]\s*)['\"]?[^'\"\s,}]+['\"]?", re.IGNORECASE),
     re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://[^:/\s@]+:)([^@\s]+)(@)"),
 ]
 

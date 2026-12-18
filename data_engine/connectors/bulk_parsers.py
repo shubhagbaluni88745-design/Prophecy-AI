@@ -20,6 +20,110 @@ from data_engine.pipeline.normalizer import (
     normalize_property_type,
 )
 
+MAX_IMPORT_FILE_BYTES = 10 * 1024 * 1024
+MAX_IMPORT_ROWS = 25_000
+MAX_XLSX_ZIP_ENTRIES = 256
+MAX_XLSX_UNCOMPRESSED_BYTES = 25 * 1024 * 1024
+MAX_XLSX_ZIP_RATIO = 50.0
+
+ALLOWED_UPLOAD_EXTENSIONS = {".csv", ".json", ".xlsx"}
+ALLOWED_UPLOAD_MIMES = {
+    "text/csv",
+    "application/csv",
+    "text/plain",
+    "application/vnd.ms-excel",
+    "application/json",
+    "text/json",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/octet-stream",
+}
+
+_XXE_DECL_RE = re.compile(rb"<!(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+_MACRO_PART_RE = re.compile(r"(?:vbaproject\.bin|vbadata\.xml|activex|xl/embeddings/)", re.IGNORECASE)
+_FORMULA_PREFIX_RE = re.compile(r"^(?:[=@\t\r]|(?:\+|-)(?!\d+(?:\.\d+)?%?$))")
+_FORMULA_EXEC_RE = re.compile(r"(?:^|\s)[=+\-@](?:cmd|system|powershell|mshta|wscript|cscript|hyperlink|dde|importxml|webservice)\b", re.IGNORECASE)
+
+
+def _safe_xml_frombytes(raw_bytes: bytes, source_label: str = "xml") -> ET.Element:
+    if _XXE_DECL_RE.search(raw_bytes[:65536]):
+        raise ValueError(f"Security guardrail: unsafe XML DOCTYPE/ENTITY declaration rejected in {source_label}.")
+    return ET.fromstring(raw_bytes)
+
+
+def _assert_safe_cell_text(val: Any, context: str = "cell") -> None:
+    if not isinstance(val, str):
+        return
+    s = val.strip()
+    if not s:
+        return
+    if val[0] in {"\t", "\r"} or _FORMULA_PREFIX_RE.match(s) or _FORMULA_EXEC_RE.search(s):
+        raise ValueError(
+            f"Security guardrail: potential spreadsheet formula/DDE injection blocked in {context}."
+        )
+
+
+def _validate_rows_safety(rows: List[Dict[str, Any]], source_name: str) -> List[Dict[str, Any]]:
+    if len(rows) > MAX_IMPORT_ROWS:
+        raise ValueError(f"File '{source_name}' exceeds maximum row limit ({len(rows)} > {MAX_IMPORT_ROWS}).")
+    for r_idx, row in enumerate(rows, start=1):
+        for k, v in row.items():
+            _assert_safe_cell_text(k, f"{source_name} header")
+            if isinstance(v, str):
+                _assert_safe_cell_text(v, f"{source_name} row {r_idx} col '{k}'")
+    return rows
+
+
+def validate_safe_tabular_bytes(
+    filename: str,
+    content_bytes: bytes,
+    mime_type: Optional[str] = None,
+) -> Tuple[str, str]:
+    """
+    Validates upload filename, byte cap, optional MIME type, and file magic bytes BEFORE staging to disk.
+    Returns (safe_basename, lowercase_suffix).
+    """
+    if not filename or "\x00" in filename:
+        raise ValueError("Invalid uploaded filename.")
+    if not content_bytes:
+        raise ValueError("Uploaded file is empty.")
+    if len(content_bytes) > MAX_IMPORT_FILE_BYTES:
+        raise ValueError(f"Uploaded file exceeds {MAX_IMPORT_FILE_BYTES // (1024 * 1024)} MB safety limit.")
+
+    base_name = Path(filename).name
+    safe_name = re.sub(r"[^a-zA-Z0-9._-]+", "_", base_name).strip("_")
+    suffix = Path(safe_name).suffix.lower()
+    if suffix not in ALLOWED_UPLOAD_EXTENSIONS or not Path(safe_name).stem:
+        raise ValueError(f"Unsupported upload format '{suffix}'. Allowed: .csv, .json, .xlsx")
+
+    if mime_type:
+        norm_mime = mime_type.split(";")[0].strip().lower()
+        if norm_mime and norm_mime not in ALLOWED_UPLOAD_MIMES:
+            raise ValueError(f"Unsupported uploaded MIME type '{norm_mime}'.")
+        if suffix == ".json" and norm_mime in {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}:
+            raise ValueError("MIME type mismatch for .json upload.")
+        if suffix == ".xlsx" and norm_mime in {"text/csv", "application/json", "text/json"}:
+            raise ValueError("MIME type mismatch for .xlsx upload.")
+
+    if suffix == ".xlsx":
+        if not content_bytes.startswith((b"PK\x03\x04", b"PK\x05\x06")):
+            raise ValueError("Invalid .xlsx file signature (expected OOXML ZIP magic header).")
+    else:
+        if b"\x00" in content_bytes or content_bytes.startswith((b"PK\x03\x04", b"MZ", b"\x7fELF", b"%PDF-")):
+            raise ValueError(f"Binary or mismatched file signature rejected for '{suffix}' upload.")
+        try:
+            text_val = content_bytes.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"Uploaded '{suffix}' file must be valid UTF-8 text: {exc}")
+        if suffix == ".json":
+            try:
+                parsed = json.loads(text_val)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Invalid JSON payload: {exc}")
+            if not isinstance(parsed, (list, dict)):
+                raise ValueError("JSON upload must be a list of objects or a dictionary wrapper.")
+
+    return safe_name, suffix
+
 
 def _try_parse_rbi_webi_sections(raw_rows: List[List[str]]) -> Optional[List[Dict[str, str]]]:
     """
@@ -103,14 +207,35 @@ def _col_ref_to_idx(ref: str) -> int:
 
 def read_xlsx_rows(path: Path) -> List[Dict[str, str]]:
     """
-    Lightweight stdlib XLSX reader (handles sharedStrings & inline strings)
-    so CI/runtime environments without openpyxl can ingest official .xlsx releases.
+    Lightweight, hardened stdlib XLSX reader (handles sharedStrings & inline strings)
+    enforcing ZIP-bomb limits, macro/XXE rejection, formula-cell rejection, and row caps.
     """
+    file_sz = path.stat().st_size
+    if file_sz > MAX_IMPORT_FILE_BYTES:
+        raise ValueError(f"XLSX file exceeds {MAX_IMPORT_FILE_BYTES // (1024 * 1024)} MB safety limit.")
+    head = path.read_bytes()[:8]
+    if not head.startswith((b"PK\x03\x04", b"PK\x05\x06")):
+        raise ValueError(f"Invalid .xlsx file signature in {path.name}.")
+
     ns = {"main": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
     with zipfile.ZipFile(path, "r") as zf:
+        infos = zf.infolist()
+        if len(infos) > MAX_XLSX_ZIP_ENTRIES:
+            raise ValueError(f"Unsafe XLSX archive: too many ZIP entries ({len(infos)} > {MAX_XLSX_ZIP_ENTRIES}).")
+        total_uncompressed = sum(max(0, info.file_size) for info in infos)
+        if total_uncompressed > MAX_XLSX_UNCOMPRESSED_BYTES:
+            raise ValueError(
+                f"Unsafe XLSX archive: uncompressed payload exceeds {MAX_XLSX_UNCOMPRESSED_BYTES // (1024 * 1024)} MB limit (ZIP bomb guard)."
+            )
+        if file_sz > 0 and (total_uncompressed / max(1, file_sz)) > MAX_XLSX_ZIP_RATIO and total_uncompressed > 2 * 1024 * 1024:
+            raise ValueError("Unsafe XLSX archive compression ratio rejected (ZIP bomb guard).")
+        for info in infos:
+            if _MACRO_PART_RE.search(info.filename):
+                raise ValueError(f"Security guardrail: macro-enabled or embedded binary XLSX part '{info.filename}' is blocked.")
+
         shared: List[str] = []
         if "xl/sharedStrings.xml" in zf.namelist():
-            root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+            root = _safe_xml_frombytes(zf.read("xl/sharedStrings.xml"), "xl/sharedStrings.xml")
             for si in root.findall("main:si", ns):
                 parts = [t.text or "" for t in si.iter("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}t")]
                 shared.append("".join(parts))
@@ -118,12 +243,16 @@ def read_xlsx_rows(path: Path) -> List[Dict[str, str]]:
         sheet_names = sorted(n for n in zf.namelist() if n.startswith("xl/worksheets/sheet") and n.endswith(".xml"))
         if not sheet_names:
             return []
-        sheet_root = ET.fromstring(zf.read(sheet_names[0]))
+        sheet_root = _safe_xml_frombytes(zf.read(sheet_names[0]), sheet_names[0])
         raw_rows: List[List[str]] = []
         for row_el in sheet_root.findall(".//main:sheetData/main:row", ns):
+            if len(raw_rows) > MAX_IMPORT_ROWS + 25:
+                raise ValueError(f"XLSX worksheet '{path.name}' exceeds maximum row limit ({MAX_IMPORT_ROWS}).")
             cells: Dict[int, str] = {}
             max_idx = -1
             for c_el in row_el.findall("main:c", ns):
+                if c_el.find("main:f", ns) is not None:
+                    raise ValueError("Security guardrail: XLSX formula cells (<f>) are blocked; export static values only.")
                 ref = c_el.attrib.get("r", "")
                 col_idx = _col_ref_to_idx(ref) if ref else (max_idx + 1)
                 max_idx = max(max_idx, col_idx)
@@ -150,32 +279,40 @@ def read_xlsx_rows(path: Path) -> List[Dict[str, str]]:
         return []
     rbi_sections = _try_parse_rbi_webi_sections(raw_rows)
     if rbi_sections is not None:
-        return rbi_sections
+        return _validate_rows_safety(rbi_sections, path.name)
     headers = [h.strip() for h in raw_rows[0]]
     out: List[Dict[str, str]] = []
     for row in raw_rows[1:]:
         if not any(cell.strip() for cell in row):
             continue
         out.append({headers[i]: (row[i] if i < len(row) else "") for i in range(len(headers)) if headers[i]})
-    return out
+    return _validate_rows_safety(out, path.name)
 
 
 def read_json_rows(path: Path) -> List[Dict[str, Any]]:
     """Reads official JSON datasets supporting list-of-dicts or `{records|data|rows: [...]}` wrappers."""
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    if path.stat().st_size > MAX_IMPORT_FILE_BYTES:
+        raise ValueError(f"JSON file '{path.name}' exceeds {MAX_IMPORT_FILE_BYTES // (1024 * 1024)} MB safety limit.")
+    payload = json.loads(path.read_text(encoding="utf-8-sig"))
+    rows: Optional[List[Dict[str, Any]]] = None
     if isinstance(payload, list):
-        return [dict(r) for r in payload if isinstance(r, dict)]
-    if isinstance(payload, dict):
+        rows = [dict(r) for r in payload if isinstance(r, dict)]
+    elif isinstance(payload, dict):
         for key in ("records", "data", "rows", "items", "series"):
             if isinstance(payload.get(key), list):
-                return [dict(r) for r in payload[key] if isinstance(r, dict)]
-    raise ValueError(f"Unsupported JSON tabular structure in {path.name}")
+                rows = [dict(r) for r in payload[key] if isinstance(r, dict)]
+                break
+    if rows is None:
+        raise ValueError(f"Unsupported JSON tabular structure in {path.name}")
+    return _validate_rows_safety(rows, path.name)
 
 
 def read_xml_rows(path: Path) -> List[Dict[str, str]]:
-    """Reads simple flat XML row collections (`<root><row|record|item>...</row></root>`)."""
-    tree = ET.parse(path)
-    root = tree.getroot()
+    """Reads simple flat XML row collections (`<root><row|record|item>...</row></root>`) with XXE protection."""
+    raw = path.read_bytes()
+    if len(raw) > MAX_IMPORT_FILE_BYTES:
+        raise ValueError(f"XML file '{path.name}' exceeds {MAX_IMPORT_FILE_BYTES // (1024 * 1024)} MB safety limit.")
+    root = _safe_xml_frombytes(raw, path.name)
     rows: List[Dict[str, str]] = []
     for child in root:
         row: Dict[str, str] = {}
@@ -184,15 +321,25 @@ def read_xml_rows(path: Path) -> List[Dict[str, str]]:
             row[tag] = (elem.text or "").strip()
         if row:
             rows.append(row)
-    return rows
+    return _validate_rows_safety(rows, path.name)
 
 
 def read_tabular_file(path: Path) -> List[Dict[str, Any]]:
+    if path.stat().st_size > MAX_IMPORT_FILE_BYTES:
+        raise ValueError(f"File '{path.name}' exceeds {MAX_IMPORT_FILE_BYTES // (1024 * 1024)} MB safety limit.")
     suffix = path.suffix.lower()
     if suffix == ".csv":
+        raw_head = path.read_bytes()[:4096]
+        if b"\x00" in raw_head or raw_head.startswith((b"PK\x03\x04", b"MZ", b"\x7fELF", b"%PDF-")):
+            raise ValueError(f"Binary or mismatched file content rejected for CSV '{path.name}'.")
+        rows: List[Dict[str, Any]] = []
         with path.open("r", encoding="utf-8-sig", newline="") as fh:
             reader = csv.DictReader(fh)
-            return [{(k or "").strip(): (v or "").strip() for k, v in row.items() if k} for row in reader]
+            for idx, row in enumerate(reader, start=1):
+                if idx > MAX_IMPORT_ROWS:
+                    raise ValueError(f"CSV '{path.name}' exceeds maximum row limit ({MAX_IMPORT_ROWS}).")
+                rows.append({(k or "").strip(): (v or "").strip() for k, v in row.items() if k})
+        return _validate_rows_safety(rows, path.name)
     if suffix == ".xlsx":
         return read_xlsx_rows(path)
     if suffix == ".xls":
