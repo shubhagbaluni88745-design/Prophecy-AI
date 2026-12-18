@@ -12,22 +12,30 @@ Strictly enforces:
 from __future__ import annotations
 
 import argparse
+import base64
 from datetime import date, datetime, timezone
 import hashlib
 import hmac
 import json
 from pathlib import Path
 import re
+import secrets
+import threading
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import BASE_DIR, get_settings
+from backend.app.core.logging import redact_secrets
 from backend.app.db.models import AcquisitionAttempt, DataSource, OfficialDataset
 from backend.app.db.session import SessionLocal
-from data_engine.connectors.bulk_parsers import file_sha256, read_tabular_file
+from data_engine.connectors.bulk_parsers import file_sha256, read_tabular_file, validate_safe_tabular_bytes
 from data_engine.pipeline.d3_readiness import BackfillRequest, run_controlled_backfill
-from data_engine.pipeline.official_registry import ensure_official_source_and_dataset_registry, is_ingestion_permitted
+from data_engine.pipeline.official_registry import (
+    ensure_official_source_and_dataset_registry,
+    get_dataset_authorization_state,
+    is_ingestion_permitted,
+)
 
 
 EXPECTED_RAW_SUBDIR_BY_SOURCE = {
@@ -84,31 +92,116 @@ def _resolve_safe_manual_path(
     return resolved
 
 
+_EPHEMERAL_PREVIEW_SECRET = secrets.token_bytes(32)
+_CONSUMED_PREVIEW_LOCK = threading.Lock()
+_CONSUMED_PREVIEW_JTIS: Dict[str, int] = {}
+DEFAULT_PREVIEW_TTL_SECONDS = 1800
+
+
+def _preview_signing_key() -> bytes:
+    configured = (get_settings().SECRET_KEY or "").strip()
+    if configured:
+        return configured.encode("utf-8")
+    return _EPHEMERAL_PREVIEW_SECRET
+
+
 def _compute_preview_token(
     source_slug: str,
     dataset_key: str,
     dataset_type: Optional[str],
     sha256_checksum: str,
+    *,
+    user_id: Optional[int] = None,
+    ttl_seconds: int = DEFAULT_PREVIEW_TTL_SECONDS,
 ) -> str:
-    secret = (get_settings().SECRET_KEY or "prophecy-preview-hmac").encode("utf-8")
-    msg = f"{source_slug}|{dataset_key}|{dataset_type or ''}|{sha256_checksum}".encode("utf-8")
-    return hmac.new(secret, msg, hashlib.sha256).hexdigest()
+    now_ts = int(_utcnow().timestamp())
+    exp_ts = now_ts + max(30, int(ttl_seconds))
+    payload = {
+        "v": 2,
+        "src": source_slug,
+        "ds": dataset_key,
+        "dtype": dataset_type or "",
+        "sha": sha256_checksum,
+        "uid": user_id,
+        "iat": now_ts,
+        "exp": exp_ts,
+        "jti": secrets.token_hex(12),
+    }
+    raw_b64 = base64.urlsafe_b64encode(
+        json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    ).decode("ascii").rstrip("=")
+    sig = hmac.new(_preview_signing_key(), raw_b64.encode("ascii"), hashlib.sha256).hexdigest()
+    return f"{raw_b64}.{sig}"
+
+
+def verify_and_consume_preview_token(
+    token: Optional[str],
+    *,
+    source_slug: str,
+    dataset_key: str,
+    dataset_type: Optional[str],
+    sha256_checksum: str,
+    user_id: Optional[int] = None,
+    consume: bool = True,
+) -> tuple[bool, Optional[str], Optional[str]]:
+    """
+    Verifies HMAC signature, expiry, user/session binding, parameter binding, and single-use jti replay.
+    Returns (is_valid, error_message, jti).
+    """
+    if not token or "." not in str(token):
+        return False, "Missing or malformed preview confirmation token.", None
+    raw_b64, _, sig = str(token).strip().partition(".")
+    if not raw_b64 or not sig:
+        return False, "Malformed preview confirmation token.", None
+    expected_sig = hmac.new(_preview_signing_key(), raw_b64.encode("ascii"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected_sig):
+        return False, "Invalid preview confirmation token signature.", None
+    try:
+        padded = raw_b64 + "=" * (-len(raw_b64) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+    except Exception:
+        return False, "Corrupted preview confirmation token payload.", None
+
+    now_ts = int(_utcnow().timestamp())
+    if int(payload.get("exp", 0)) < now_ts:
+        return False, "Preview confirmation token has expired; run preview again.", None
+    if (
+        payload.get("src") != source_slug
+        or payload.get("ds") != dataset_key
+        or payload.get("dtype", "") != (dataset_type or "")
+        or payload.get("sha") != sha256_checksum
+    ):
+        return False, "Preview confirmation token does not match source, dataset, or file checksum.", None
+
+    tok_uid = payload.get("uid")
+    if tok_uid is not None or user_id is not None:
+        if tok_uid != user_id:
+            return False, "Preview confirmation token is bound to a different user session.", None
+
+    jti = str(payload.get("jti") or "")
+    if not jti:
+        return False, "Preview token missing replay identifier.", None
+
+    if consume:
+        with _CONSUMED_PREVIEW_LOCK:
+            expired_keys = [k for k, exp_t in _CONSUMED_PREVIEW_JTIS.items() if exp_t < now_ts]
+            for ek in expired_keys:
+                _CONSUMED_PREVIEW_JTIS.pop(ek, None)
+            if jti in _CONSUMED_PREVIEW_JTIS:
+                return False, "Preview confirmation token has already been used (replay rejected); run a fresh preview.", None
+            _CONSUMED_PREVIEW_JTIS[jti] = int(payload.get("exp", now_ts + 3600))
+    return True, None, jti
 
 
 def save_uploaded_manual_file(
     filename: str,
     content_bytes: bytes,
     source_slug: str,
+    mime_type: Optional[str] = None,
 ) -> Path:
     """Safely stores an uploaded CSV/JSON/XLSX staging file strictly inside data/raw/manual_uploads/<source_slug>/."""
-    if len(content_bytes) > 10 * 1024 * 1024:
-        raise ValueError("Uploaded file exceeds 10 MB safety limit.")
+    safe_name, suffix = validate_safe_tabular_bytes(filename, content_bytes, mime_type=mime_type)
     safe_src = re.sub(r"[^a-zA-Z0-9_-]+", "_", source_slug).strip("_") or "general"
-    base_name = Path(filename).name
-    safe_name = re.sub(r"[^a-zA-Z0-9._-]+", "_", base_name).strip("_")
-    suffix = Path(safe_name).suffix.lower()
-    if suffix not in {".csv", ".json", ".xlsx"}:
-        raise ValueError(f"Unsupported upload format '{suffix}'. Allowed: .csv, .json, .xlsx")
     upload_dir = (BASE_DIR / "data" / "raw" / "manual_uploads" / safe_src).resolve()
     upload_dir.mkdir(parents=True, exist_ok=True)
     digest = hashlib.sha256(content_bytes).hexdigest()[:10]
@@ -133,6 +226,8 @@ def preview_manual_dataset_import(
     is_fixture: bool = False,
     allow_outside_raw_dir: bool = False,
     sample_limit: int = 8,
+    user_id: Optional[int] = None,
+    preview_ttl_seconds: int = DEFAULT_PREVIEW_TTL_SECONDS,
 ) -> Dict[str, Any]:
     """
     Non-destructive pre-ingestion preview: validates schema, provenance, geo mapping, duplicates,
@@ -173,7 +268,8 @@ def preview_manual_dataset_import(
         }
 
     sha = file_sha256(safe_path)
-    if not is_fixture and not is_ingestion_permitted(ds_row):
+    auth_state = get_dataset_authorization_state(ds_row)
+    if not is_fixture and not auth_state["permitted"]:
         return {
             "outcome_status": "blocked_licence_review" if ds_row.license_status in {"restricted", "unverified"} else "blocked_access_restricted",
             "source_slug": source_slug,
@@ -183,8 +279,16 @@ def preview_manual_dataset_import(
             "sha256_checksum": sha,
             "license_status": ds_row.license_status,
             "approved_for_ingestion": bool(ds_row.approved_for_ingestion),
+            "is_expired": auth_state["is_expired"],
+            "is_revoked": auth_state["is_revoked"],
+            "allow_storage": auth_state["allow_storage"],
+            "allow_commercial_use": auth_state["allow_commercial_use"],
             "requires_confirmation": False,
-            "error": f"Import blocked by licence gate (license_status={ds_row.license_status}, approved_for_ingestion={ds_row.approved_for_ingestion}).",
+            "error": (
+                f"Import blocked by licence gate (license_status={ds_row.license_status}, "
+                f"approved_for_ingestion={ds_row.approved_for_ingestion}, "
+                f"expired={auth_state['is_expired']}, revoked={auth_state['is_revoked']})."
+            ),
         }
 
     try:
@@ -242,15 +346,30 @@ def preview_manual_dataset_import(
     finally:
         savepoint.rollback()
 
-    preview_token = _compute_preview_token(source_slug, dataset_key, bf.get("dataset_type") or dataset_type, sha)
+    effective_type = bf.get("dataset_type") or dataset_type
+    is_failed = bf.get("status") == "quarantined"
+    preview_token = (
+        None
+        if is_failed
+        else _compute_preview_token(
+            source_slug,
+            dataset_key,
+            effective_type,
+            sha,
+            user_id=user_id,
+            ttl_seconds=preview_ttl_seconds,
+        )
+    )
     return {
-        "outcome_status": "schema_validation_failed" if bf.get("status") == "quarantined" else "preview_ready",
+        "outcome_status": "schema_validation_failed" if is_failed else "preview_ready",
         "source_slug": source_slug,
         "dataset_key": dataset_key,
-        "dataset_type": bf.get("dataset_type") or dataset_type,
+        "dataset_type": effective_type,
         "publisher": ds_row.publisher,
         "license_name": ds_row.license_name,
         "license_status": ds_row.license_status,
+        "allow_storage": auth_state["allow_storage"],
+        "allow_commercial_use": auth_state["allow_commercial_use"],
         "file_path": safe_path.as_posix(),
         "file_name": safe_path.name,
         "sha256_checksum": sha,
@@ -262,7 +381,7 @@ def preview_manual_dataset_import(
         "estimated_quarantined": bf.get("quarantined", 0),
         "estimated_conflicting": bf.get("conflicting", 0),
         "sample_issues": sample_issues,
-        "requires_confirmation": True,
+        "requires_confirmation": not is_failed,
         "preview_token": preview_token,
         "error": bf.get("error"),
     }
@@ -284,6 +403,7 @@ def execute_manual_official_import(
     confirmed: bool = False,
     preview_token: Optional[str] = None,
     require_confirmation: bool = False,
+    user_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
     Executes an auditable manual official dataset import for a registered source & dataset pair.
@@ -343,25 +463,14 @@ def execute_manual_official_import(
 
     sha = file_sha256(safe_path)
 
-    if require_confirmation and not dry_run:
-        expected_tok = _compute_preview_token(source_slug, dataset_key, dataset_type, sha)
-        if not confirmed or not preview_token or not hmac.compare_digest(str(preview_token), expected_tok):
-            return {
-                "outcome_status": "confirmation_required",
-                "source_slug": source_slug,
-                "dataset_key": dataset_key,
-                "dataset_type": dataset_type,
-                "file_name": safe_path.name,
-                "sha256_checksum": sha,
-                "error": "Explicit preview confirmation with a matching preview_token is required before ingesting records.",
-            }
-
-    # Licence verification gate (even if file has official keywords in its filename!)
-    if not is_fixture and not is_ingestion_permitted(ds_row):
+    # Licence verification gate BEFORE consuming preview token
+    auth_state = get_dataset_authorization_state(ds_row)
+    if not is_fixture and not auth_state["permitted"]:
         outcome = "blocked_licence_review" if ds_row.license_status in {"restricted", "unverified"} else "blocked_access_restricted"
         err = (
             f"Manual import blocked by licence gate for '{dataset_key}' "
-            f"(license_status={ds_row.license_status}, approved_for_ingestion={ds_row.approved_for_ingestion})."
+            f"(license_status={ds_row.license_status}, approved_for_ingestion={ds_row.approved_for_ingestion}, "
+            f"expired={auth_state['is_expired']}, revoked={auth_state['is_revoked']})."
         )
         db.add(
             AcquisitionAttempt(
@@ -373,7 +482,7 @@ def execute_manual_official_import(
                 status="access_restricted",
                 local_file_path=safe_path.name,
                 sha256_checksum=sha,
-                error_summary=err[:500],
+                error_summary=redact_secrets(err)[:500],
                 diagnostics_json={"outcome_status": outcome},
             )
         )
@@ -387,6 +496,38 @@ def execute_manual_official_import(
             "license_status": ds_row.license_status,
             "error": err,
         }
+
+    consumed_jti: Optional[str] = None
+    if require_confirmation and not dry_run:
+        if not confirmed:
+            return {
+                "outcome_status": "confirmation_required",
+                "source_slug": source_slug,
+                "dataset_key": dataset_key,
+                "dataset_type": dataset_type,
+                "file_name": safe_path.name,
+                "sha256_checksum": sha,
+                "error": "Explicit preview confirmation (confirmed=true) is required before ingesting records.",
+            }
+        tok_ok, tok_err, consumed_jti = verify_and_consume_preview_token(
+            preview_token,
+            source_slug=source_slug,
+            dataset_key=dataset_key,
+            dataset_type=dataset_type,
+            sha256_checksum=sha,
+            user_id=user_id,
+            consume=True,
+        )
+        if not tok_ok:
+            return {
+                "outcome_status": "confirmation_required",
+                "source_slug": source_slug,
+                "dataset_key": dataset_key,
+                "dataset_type": dataset_type,
+                "file_name": safe_path.name,
+                "sha256_checksum": sha,
+                "error": tok_err or "Invalid preview confirmation token.",
+            }
 
     # Check exact duplicate file previously accepted for non-fixture runs
     already_ingested = (
@@ -458,7 +599,8 @@ def execute_manual_official_import(
         bf["quarantined"] = total_quarantined
         bf["conflicting"] = total_conflicting
     except Exception as exc:
-        err_msg = str(exc)
+        db.rollback()
+        err_msg = redact_secrets(str(exc))
         db.add(
             AcquisitionAttempt(
                 dataset_id=ds_row.id,
@@ -470,7 +612,7 @@ def execute_manual_official_import(
                 local_file_path=safe_path.name,
                 sha256_checksum=sha,
                 error_summary=err_msg[:500],
-                diagnostics_json={"outcome_status": "schema_validation_failed"},
+                diagnostics_json={"outcome_status": "schema_validation_failed", "preview_jti": consumed_jti},
             )
         )
         db.commit()

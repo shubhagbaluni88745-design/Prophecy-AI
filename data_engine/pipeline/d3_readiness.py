@@ -10,6 +10,7 @@ Never executes ML model training or bypasses portal/licence restrictions.
 from __future__ import annotations
 
 import json
+import threading
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -57,6 +58,7 @@ from data_engine.pipeline.normalizer import resolve_city_mapping
 from data_engine.pipeline.official_registry import (
     compute_geographic_coverage_matrix,
     ensure_official_source_and_dataset_registry,
+    get_dataset_authorization_state,
     is_ingestion_permitted,
 )
 from data_engine.pipeline.validator import (
@@ -223,6 +225,66 @@ class BackfillRequest:
     is_fixture: bool = False
     dataset_type: Optional[str] = None
     commit: bool = True
+
+
+_BACKFILL_LOCKS_MASTER = threading.Lock()
+_BACKFILL_LOCKS: Dict[str, threading.Lock] = {}
+
+
+def _get_dataset_lock(dataset_key: str) -> threading.Lock:
+    with _BACKFILL_LOCKS_MASTER:
+        lk = _BACKFILL_LOCKS.get(dataset_key)
+        if lk is None:
+            lk = threading.Lock()
+            _BACKFILL_LOCKS[dataset_key] = lk
+        return lk
+
+
+def _commit_or_flush(db: Session, commit: bool) -> None:
+    if commit:
+        db.commit()
+    else:
+        db.flush()
+
+
+_OFFICIAL_VERIFICATION_CLASSES = {
+    "official_authority",
+    "official_government",
+    "official_regulator",
+    "official_statistical",
+    "state_rera",
+}
+
+_CATEGORY_TO_ALLOWED_UNIT_TYPES: Dict[str, set[str]] = {
+    "asking_listings": {"property_listing", "rental_observation", "market_observation"},
+    "registered_transactions": {"transaction"},
+    "market_observations": {"market_observation"},
+    "rental_observations": {"rental_observation"},
+}
+
+_NON_UNIT_DATA_CATEGORIES = {
+    "official_price_index",
+    "cpi_housing_macro",
+    "reference_inventory",
+    "official_transactions_aggregate",
+}
+
+
+def _authoritative_ver_and_license(ds_row: OfficialDataset, is_fix: bool) -> tuple[str, str]:
+    if is_fix:
+        return "fixture_only", "fixture_test"
+    src_cls = (ds_row.source_classification or "").strip().lower()
+    ver = "verified_official" if src_cls in _OFFICIAL_VERIFICATION_CLASSES else "verified_licensed"
+    auth = get_dataset_authorization_state(ds_row)
+    if src_cls in _OFFICIAL_VERIFICATION_CLASSES:
+        lic = "public_authority_attribution"
+    elif auth["allow_commercial_use"]:
+        lic = "commercial_licensed"
+    elif auth["allow_storage"]:
+        lic = "storage_licensed_only"
+    else:
+        lic = "authorized_import"
+    return ver, lic
 
 
 PROPERTY_SCHEMA_REQUIREMENTS: Dict[str, List[set[str]]] = {
@@ -490,7 +552,8 @@ def _process_property_level_row(
         state["seen_listing_hashes"].add(r_hash)
         state["intra_listings"].append(probe_item)
         if not req.dry_run:
-            origin_val = "fixture_test" if is_fix else str(rec.get("data_origin") or "licensed_partner_feed")
+            origin_val = "fixture_test" if is_fix else ("licensed_partner_feed" if "synthetic" in str(rec.get("data_origin") or "").lower() else str(rec.get("data_origin") or "licensed_partner_feed"))
+            auth_ver, auth_lic = _authoritative_ver_and_license(ds_row, is_fix)
             db.add(
                 PropertyListing(
                     locality_id=lid,
@@ -521,8 +584,8 @@ def _process_property_level_row(
                     currency="INR",
                     measurement_unit="sqft",
                     source_reference=str(rec.get("source_reference") or src_ref)[:240],
-                    license_classification=("fixture_test" if is_fix else str(rec.get("license_classification") or "authorized_import"))[:48],
-                    verification_status=("fixture_only" if is_fix else str(rec.get("verification_status") or "verified_licensed"))[:32],
+                    license_classification=auth_lic[:48],
+                    verification_status=auth_ver[:32],
                     raw_payload_json=rec.get("raw_payload"),
                 )
             )
@@ -582,6 +645,7 @@ def _process_property_level_row(
         state["seen_tx_hashes"].add(r_hash)
         if not req.dry_run:
             origin_val = "fixture_test" if is_fix else str(rec.get("data_origin") or "official_registration_extract")
+            auth_ver, auth_lic = _authoritative_ver_and_license(ds_row, is_fix)
             db.add(
                 Transaction(
                     locality_id=lid,
@@ -603,8 +667,8 @@ def _process_property_level_row(
                     currency="INR",
                     measurement_unit="sqft",
                     source_reference=str(rec.get("source_reference") or src_ref)[:240],
-                    license_classification=("fixture_test" if is_fix else str(rec.get("license_classification") or "authorized_import"))[:48],
-                    verification_status=("fixture_only" if is_fix else str(rec.get("verification_status") or "verified_official"))[:32],
+                    license_classification=auth_lic[:48],
+                    verification_status=auth_ver[:32],
                     raw_payload_json=rec.get("raw_payload"),
                 )
             )
@@ -656,6 +720,7 @@ def _process_property_level_row(
 
         state["seen_market_obs"][mo_key] = in_med
         if not req.dry_run:
+            auth_ver, auth_lic = _authoritative_ver_and_license(ds_row, is_fix)
             db.add(
                 MarketObservation(
                     locality_id=lid,
@@ -679,8 +744,8 @@ def _process_property_level_row(
                     currency="INR",
                     measurement_unit="sqft",
                     source_reference=str(rec.get("source_reference") or src_ref)[:240],
-                    license_classification=("fixture_test" if is_fix else str(rec.get("license_classification") or "authorized_import"))[:48],
-                    verification_status=("fixture_only" if is_fix else str(rec.get("verification_status") or "verified_licensed"))[:32],
+                    license_classification=auth_lic[:48],
+                    verification_status=auth_ver[:32],
                 )
             )
         return "accepted"
@@ -732,6 +797,7 @@ def _process_property_level_row(
 
     state["seen_rental_obs"][re_key] = in_rent
     if not req.dry_run:
+        auth_ver, auth_lic = _authoritative_ver_and_license(ds_row, is_fix)
         db.add(
             RentalObservation(
                 locality_id=lid,
@@ -748,11 +814,11 @@ def _process_property_level_row(
                 measurement_unit="sqft",
                 sample_count=int(rec.get("sample_count") or 1),
                 validation_status="validated",
-                verification_status=("fixture_only" if is_fix else str(rec.get("verification_status") or "verified_licensed"))[:32],
+                verification_status=auth_ver[:32],
                 is_synthetic=is_fix,
                 data_origin=origin_val,
                 source_reference=str(rec.get("source_reference") or src_ref)[:240],
-                license_classification=("fixture_test" if is_fix else str(rec.get("license_classification") or "authorized_import"))[:48],
+                license_classification=auth_lic[:48],
                 raw_payload_json=rec.get("raw_payload"),
             )
         )
@@ -806,9 +872,14 @@ def _quarantine_backfill_row(
 def run_controlled_backfill(db: Session, req: BackfillRequest) -> Dict[str, Any]:
     """
     D3.3 Controlled, Idempotent National Backfill Engine reusing Ignition/IngestionRun/QuarantinedRecord.
-    - Respects licence gating, missing credential blocks, batch limits, date/geo filters, conflict quarantine,
-      SHA-256 deduplication, and safe cursor resume after interruption.
+    - Enforces dataset-level concurrency lock, licence/expiry/revocation gate, category-type compatibility,
+      missing credential blocks, batch limits, date/geo filters, conflict quarantine, and SHA-256 deduplication.
     """
+    with _get_dataset_lock(req.dataset_key):
+        return _run_controlled_backfill_locked(db, req)
+
+
+def _run_controlled_backfill_locked(db: Session, req: BackfillRequest) -> Dict[str, Any]:
     if req.commit and db.query(DataSource).count() > 0:
         ensure_official_source_and_dataset_registry(db)
 
@@ -852,10 +923,15 @@ def run_controlled_backfill(db: Session, req: BackfillRequest) -> Dict[str, Any]
     db.add(run)
     db.flush()
 
-    # Gate 1: Licence & permission check (strict on non-fixture runs)
-    if not req.is_fixture and not is_ingestion_permitted(ds_row):
+    # Gate 1: Licence, expiry & revocation check (strict on non-fixture runs)
+    auth_state = get_dataset_authorization_state(ds_row)
+    if not req.is_fixture and not auth_state["permitted"]:
         gate_outcome = validate_dataset_licence_gate(ds_row.license_status, ds_row.approved_for_ingestion)
         reason = "; ".join(i.details for i in gate_outcome.issues)
+        if auth_state["is_expired"]:
+            reason = f"{reason} (authorization expired at {auth_state['license_expires_at']})"
+        if auth_state["is_revoked"]:
+            reason = f"{reason} (authorization revoked)"
         final_status = "licence_review_required" if ds_row.license_status in {"restricted", "unverified"} else "access_restricted"
         run.status = final_status
         run.error_message = reason
@@ -870,10 +946,10 @@ def run_controlled_backfill(db: Session, req: BackfillRequest) -> Dict[str, Any]
                 status="access_restricted",
                 target_url=ds_row.dataset_url,
                 error_summary=reason,
-                diagnostics_json={"dataset_key": req.dataset_key, "license_status": ds_row.license_status},
+                diagnostics_json={"dataset_key": req.dataset_key, "license_status": ds_row.license_status, "expired": auth_state["is_expired"], "revoked": auth_state["is_revoked"]},
             )
         )
-        db.commit()
+        _commit_or_flush(db, req.commit)
         return {
             "run_id": run.id,
             "dataset_key": req.dataset_key,
@@ -887,6 +963,55 @@ def run_controlled_backfill(db: Session, req: BackfillRequest) -> Dict[str, Any]
             "cursor_offset": resume_offset,
             "error": reason,
         }
+
+    # Gate 1B: Prevent category/type spoofing (e.g. uploading unit listings under an official RBI/MoSPI macro dataset)
+    mode_hint_pre = (req.dataset_type or "").strip().lower() or None
+    if not req.is_fixture and mode_hint_pre in {"property_listing", "transaction", "market_observation", "rental_observation"}:
+        if ds_row.data_category in _NON_UNIT_DATA_CATEGORIES:
+            reason = (
+                f"Security guardrail: dataset '{req.dataset_key}' has category '{ds_row.data_category}' "
+                f"and cannot accept '{mode_hint_pre}' observations."
+            )
+            run.status = "quarantined"
+            run.error_message = reason
+            run.completed_at = _utcnow()
+            _commit_or_flush(db, req.commit)
+            return {
+                "run_id": run.id,
+                "dataset_key": req.dataset_key,
+                "status": "quarantined",
+                "fetched": 0,
+                "accepted": 0,
+                "rejected": 1,
+                "deduplicated": 0,
+                "quarantined": 1,
+                "conflicting": 0,
+                "cursor_offset": resume_offset,
+                "error": reason,
+            }
+        allowed_unit_types = _CATEGORY_TO_ALLOWED_UNIT_TYPES.get(ds_row.data_category)
+        if allowed_unit_types is not None and mode_hint_pre not in allowed_unit_types:
+            reason = (
+                f"Dataset category mismatch: '{req.dataset_key}' ({ds_row.data_category}) "
+                f"does not authorize '{mode_hint_pre}'."
+            )
+            run.status = "quarantined"
+            run.error_message = reason
+            run.completed_at = _utcnow()
+            _commit_or_flush(db, req.commit)
+            return {
+                "run_id": run.id,
+                "dataset_key": req.dataset_key,
+                "status": "quarantined",
+                "fetched": 0,
+                "accepted": 0,
+                "rejected": 1,
+                "deduplicated": 0,
+                "quarantined": 1,
+                "conflicting": 0,
+                "cursor_offset": resume_offset,
+                "error": reason,
+            }
 
     # Gate 2: Resolve file source (explicit override or registered local path or data/raw check)
     target_file: Optional[Path] = req.local_file_path
@@ -922,7 +1047,7 @@ def run_controlled_backfill(db: Session, req: BackfillRequest) -> Dict[str, Any]
                 error_summary=err[:500],
             )
         )
-        db.commit()
+        _commit_or_flush(db, req.commit)
         return {
             "run_id": run.id,
             "dataset_key": req.dataset_key,
@@ -942,7 +1067,7 @@ def run_controlled_backfill(db: Session, req: BackfillRequest) -> Dict[str, Any]
         run.status = "unavailable"
         run.error_message = err
         run.completed_at = _utcnow()
-        db.commit()
+        _commit_or_flush(db, req.commit)
         return {
             "run_id": run.id,
             "dataset_key": req.dataset_key,
@@ -964,7 +1089,7 @@ def run_controlled_backfill(db: Session, req: BackfillRequest) -> Dict[str, Any]
         run.records_fetched = 0
         run.completed_at = _utcnow()
         run.metadata_json = {**(run.metadata_json or {}), "checksum": sha, "file_name": target_file.name, "final_status": "no_relevant_records"}
-        db.commit()
+        _commit_or_flush(db, req.commit)
         return {
             "run_id": run.id,
             "dataset_key": req.dataset_key,
@@ -1012,7 +1137,7 @@ def run_controlled_backfill(db: Session, req: BackfillRequest) -> Dict[str, Any]
         run.records_quarantined = 1
         run.error_message = reason
         run.completed_at = _utcnow()
-        db.commit()
+        _commit_or_flush(db, req.commit)
         return {
             "run_id": run.id,
             "dataset_key": req.dataset_key,

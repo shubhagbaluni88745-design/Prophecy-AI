@@ -175,6 +175,10 @@ interface OfficialDatasetItem {
   license_name: string;
   license_status: string;
   approved_for_ingestion: boolean;
+  is_ingestion_permitted?: boolean;
+  allow_storage?: boolean;
+  allow_commercial_use?: boolean;
+  license_expires_at?: string | null;
   acquisition_status: string;
   publication_date: string | null;
   last_retrieved_at: string | null;
@@ -245,6 +249,8 @@ interface ManualPreviewResponse {
   sample_issues?: Array<{ entity_type: string; source_record_id: string | null; reason: string }>;
   requires_confirmation?: boolean;
   preview_token?: string;
+  allow_storage?: boolean;
+  allow_commercial_use?: boolean;
   error?: string | null;
 }
 
@@ -279,9 +285,22 @@ export const DataReliabilityModule: React.FC<{ user: AuthUser | null }> = ({ use
   const [impDatasetType, setImpDatasetType] = useState("property_listing");
   const [impFileName, setImpFileName] = useState("");
   const [impFileContent, setImpFileContent] = useState("");
+  const [impMimeType, setImpMimeType] = useState<string | null>(null);
+  const [impIsBase64, setImpIsBase64] = useState(false);
+  const [impFileError, setImpFileError] = useState<string | null>(null);
   const [impPreview, setImpPreview] = useState<ManualPreviewResponse | null>(null);
   const [impResult, setImpResult] = useState<string | null>(null);
   const [impBusy, setImpBusy] = useState(false);
+
+  const selectedDatasetMeta = useMemo(
+    () => (officialDatasets?.datasets || []).find((d) => d.dataset_key === impDatasetKey) || null,
+    [officialDatasets, impDatasetKey]
+  );
+
+  useEffect(() => {
+    setImpPreview(null);
+    setImpResult(null);
+  }, [impSourceSlug, impDatasetKey, impDatasetType, user?.email, user?.role]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -322,18 +341,66 @@ export const DataReliabilityModule: React.FC<{ user: AuthUser | null }> = ({ use
   };
 
   const handleImportFileSelect = (file: File | null) => {
-    if (!file) return;
-    setImpFileName(file.name);
     setImpPreview(null);
     setImpResult(null);
+    setImpFileError(null);
+    setImpFileContent("");
+    setImpMimeType(null);
+    setImpIsBase64(false);
+    if (!file) {
+      setImpFileName("");
+      return;
+    }
+    const lowerName = file.name.toLowerCase();
+    if (!lowerName.endsWith(".csv") && !lowerName.endsWith(".json") && !lowerName.endsWith(".xlsx")) {
+      setImpFileName(file.name);
+      setImpFileError("Unsupported file extension. Only .csv, .json, and macro-free .xlsx files are accepted.");
+      return;
+    }
+    if (file.size === 0) {
+      setImpFileName(file.name);
+      setImpFileError("Selected file is empty.");
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setImpFileName(file.name);
+      setImpFileError("File exceeds 10 MB upload safety limit.");
+      return;
+    }
+    setImpFileName(file.name);
+    setImpMimeType(file.type || null);
     const reader = new FileReader();
-    reader.onload = () => setImpFileContent(String(reader.result || ""));
-    reader.readAsText(file);
+    reader.onerror = () => setImpFileError("Failed to read selected file cleanly.");
+    if (lowerName.endsWith(".xlsx")) {
+      reader.onload = () => {
+        const res = String(reader.result || "");
+        const b64 = res.includes(",") ? res.split(",", 2)[1] : res;
+        setImpIsBase64(true);
+        setImpFileContent(b64);
+      };
+      reader.readAsDataURL(file);
+    } else {
+      reader.onload = () => {
+        const text = String(reader.result || "");
+        if (lowerName.endsWith(".json")) {
+          try {
+            JSON.parse(text);
+          } catch {
+            setImpFileError("Invalid JSON syntax detected before upload.");
+            return;
+          }
+        }
+        setImpIsBase64(false);
+        setImpFileContent(text);
+      };
+      reader.readAsText(file);
+    }
   };
 
   const runImportPreview = async () => {
     setImpBusy(true);
     setImpResult(null);
+    setImpFileError(null);
     try {
       const res = await apiFetch<ManualPreviewResponse>("/system/d3/manual-import/preview", {
         method: "POST",
@@ -343,10 +410,13 @@ export const DataReliabilityModule: React.FC<{ user: AuthUser | null }> = ({ use
           dataset_type: impDatasetType,
           file_name: impFileName || "upload.csv",
           file_content: impFileContent,
+          mime_type: impMimeType,
+          is_base64: impIsBase64,
         }),
       });
       setImpPreview(res);
     } catch (e) {
+      setImpPreview(null);
       setImpResult(`Preview error: ${(e as Error).message}`);
     } finally {
       setImpBusy(false);
@@ -374,8 +444,10 @@ export const DataReliabilityModule: React.FC<{ user: AuthUser | null }> = ({ use
         )}, quarantined=${String(res.records_quarantined ?? 0)}, dedup=${String(res.records_deduplicated ?? 0)}`
       );
       setImpPreview(null);
+      setImpFileContent("");
       await load();
     } catch (e) {
+      setImpPreview(null);
       setImpResult(`Confirmation failed: ${(e as Error).message}`);
     } finally {
       setImpBusy(false);
@@ -899,23 +971,45 @@ export const DataReliabilityModule: React.FC<{ user: AuthUser | null }> = ({ use
                 onChange={(e) => setImpDatasetType(e.target.value)}
                 className="bg-navy-950 border border-slate-700 rounded px-2 py-1.5 text-slate-100"
               >
-                <option value="property_listing">Property Listings (asking)</option>
-                <option value="transaction">Registered Deeds (transaction)</option>
-                <option value="market_observation">Locality Market Observations</option>
-                <option value="rental_observation">Rental Observations</option>
+                <option value="property_listing">B. Property Listings (asking)</option>
+                <option value="transaction">C. Registered Deeds (transaction)</option>
+                <option value="market_observation">D. Locality Market Observations</option>
+                <option value="rental_observation">E. Rental Observations</option>
               </select>
               <input
                 type="file"
-                aria-label="Upload CSV or JSON dataset"
-                accept=".csv,.json"
+                aria-label="Upload CSV, JSON, or XLSX dataset"
+                accept=".csv,.json,.xlsx"
                 onChange={(e) => handleImportFileSelect(e.target.files?.[0] || null)}
                 className="bg-navy-950 border border-slate-700 rounded px-2 py-1 text-[11px] text-slate-300"
               />
             </div>
+            {selectedDatasetMeta && (
+              <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+                <Badge
+                  label={
+                    selectedDatasetMeta.is_ingestion_permitted ?? selectedDatasetMeta.approved_for_ingestion
+                      ? `AUTH READY: ${selectedDatasetMeta.license_status.toUpperCase()}`
+                      : `AUTH BLOCKED: ${selectedDatasetMeta.license_status.toUpperCase()}`
+                  }
+                  tone={selectedDatasetMeta.is_ingestion_permitted ?? selectedDatasetMeta.approved_for_ingestion ? "emerald" : "rose"}
+                />
+                <span className="text-slate-400">
+                  Category: <span className="text-slate-200">{selectedDatasetMeta.data_category}</span> •{" "}
+                  Storage: <span className="text-slate-200">{selectedDatasetMeta.allow_storage ? "permitted" : "restricted"}</span> •{" "}
+                  Commercial: <span className="text-slate-200">{selectedDatasetMeta.allow_commercial_use ? "permitted" : "non-commercial"}</span>
+                </span>
+              </div>
+            )}
+            {impFileError && (
+              <div role="alert" className="p-2 rounded bg-rose-950/60 border border-rose-700/60 text-[11px] font-mono text-rose-200">
+                {impFileError}
+              </div>
+            )}
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <button
                 type="button"
-                disabled={!user || user.role === "viewer" || !impFileContent || impBusy}
+                disabled={!user || user.role === "viewer" || !impFileContent || !!impFileError || impBusy}
                 onClick={runImportPreview}
                 className="px-3 py-1.5 rounded bg-sky-700 hover:bg-sky-600 disabled:opacity-40 text-white font-medium"
               >

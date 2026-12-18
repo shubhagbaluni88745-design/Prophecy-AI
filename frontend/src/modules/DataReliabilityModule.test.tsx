@@ -362,4 +362,85 @@ describe("DataReliabilityModule Phase 1", () => {
     expect(screen.getByRole("button", { name: /Preview & Validate/i })).toBeInTheDocument();
     expect(screen.getByText(/NOT_READY_SYNTHETIC_DEMO_ONLY \(0m\/24m\)/i)).toBeInTheDocument();
   });
+
+  it("validates unsupported upload extensions and renders authorization feedback cleanly", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (String(url).includes("/system/d3/readiness")) {
+          return Promise.resolve({
+            ok: true,
+            json: async () => ({
+              credentials: [],
+              geographic_summary: {
+                cities_total: 89,
+                cities_ready_for_real_data_training: 0,
+                coverage_breakdown: {},
+                training_eligibility_breakdown: {},
+              },
+              separated_readiness_scores: {
+                mean_city_data_quality_score: 40,
+                mean_city_data_coverage_score: 10,
+                mean_city_data_freshness_score: 20,
+                mean_city_provenance_score: 40,
+                quarantined_open_records: 0,
+                note: "Separated scores",
+              },
+              cities: [],
+            }),
+          } as Response);
+        }
+        if (String(url).includes("/system/official-datasets")) {
+          return Promise.resolve({
+            ok: true,
+            json: async () => ({
+              total_datasets: 1,
+              approved_for_ingestion_count: 1,
+              licence_verified_count: 1,
+              datasets: [
+                {
+                  id: 1,
+                  dataset_key: "licensed_residential_listings_and_rentals",
+                  title: "Licensed Partner Residential Feed",
+                  publisher: "Partner",
+                  source_classification: "licensed_commercial",
+                  data_category: "asking_listings",
+                  geographic_resolution: "locality",
+                  temporal_coverage: "Active",
+                  license_name: "Commercial Licence",
+                  license_status: "verified",
+                  approved_for_ingestion: true,
+                  is_ingestion_permitted: true,
+                  allow_storage: true,
+                  allow_commercial_use: false,
+                  acquisition_status: "approved_for_ingestion",
+                  publication_date: null,
+                  last_retrieved_at: null,
+                  sha256_checksum: null,
+                  record_count: 0,
+                  covered_geo_count: 0,
+                  known_limitations: "Requires partner key",
+                },
+              ],
+            }),
+          } as Response);
+        }
+        return Promise.resolve({
+          ok: true,
+          json: async () => mockDataHealth,
+        } as Response);
+      })
+    );
+
+    render(<DataReliabilityModule user={mockAdmin} />);
+    await waitFor(() => {
+      expect(screen.getByText(/AUTH READY: VERIFIED/i)).toBeInTheDocument();
+    });
+
+    const input = screen.getByLabelText(/Upload CSV, JSON, or XLSX dataset/i) as HTMLInputElement;
+    const badFile = new File(["MZbinary"], "malware.exe", { type: "application/x-msdownload" });
+    fireEvent.change(input, { target: { files: [badFile] } });
+    expect(screen.getByRole("alert")).toHaveTextContent(/Unsupported file extension/i);
+    expect(screen.getByRole("button", { name: /Preview & Validate/i })).toBeDisabled();
+  });
 });

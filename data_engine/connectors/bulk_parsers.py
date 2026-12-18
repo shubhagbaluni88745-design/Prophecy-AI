@@ -40,7 +40,7 @@ ALLOWED_UPLOAD_MIMES = {
 
 _XXE_DECL_RE = re.compile(rb"<!(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
 _MACRO_PART_RE = re.compile(r"(?:vbaproject\.bin|vbadata\.xml|activex|xl/embeddings/)", re.IGNORECASE)
-_FORMULA_PREFIX_RE = re.compile(r"^(?:[=@\t\r]|(?:\+|-)(?!\d+(?:\.\d+)?%?$))")
+_FORMULA_PREFIX_RE = re.compile(r"^(?:[=@\t\r]|(?:\+|-)(?!$|\d+(?:\.\d+)?%?$|-+$))")
 _FORMULA_EXEC_RE = re.compile(r"(?:^|\s)[=+\-@](?:cmd|system|powershell|mshta|wscript|cscript|hyperlink|dde|importxml|webservice)\b", re.IGNORECASE)
 
 

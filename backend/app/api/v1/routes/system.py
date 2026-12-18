@@ -40,6 +40,7 @@ from data_engine.pipeline.official_registry import (
     attempt_lawful_dataset_acquisition,
     compute_geographic_coverage_matrix,
     ensure_official_source_and_dataset_registry,
+    is_ingestion_permitted,
     register_authorized_dataset,
 )
 from data_engine.pipeline.trust_report import compute_data_trust_and_provenance_report
@@ -327,6 +328,11 @@ def get_official_datasets(
                 "permitted_use": d.permitted_use,
                 "attribution_text": d.attribution_text,
                 "approved_for_ingestion": bool(d.approved_for_ingestion),
+                "is_ingestion_permitted": is_ingestion_permitted(d),
+                "allow_storage": bool((d.metadata_json or {}).get("allow_storage", d.approved_for_ingestion)),
+                "allow_commercial_use": bool((d.metadata_json or {}).get("allow_commercial_use", False)) and is_ingestion_permitted(d),
+                "license_expires_at": (d.metadata_json or {}).get("license_expires_at"),
+                "licensing_evidence": (d.metadata_json or {}).get("licensing_evidence"),
                 "acquisition_status": d.acquisition_status,
                 "publication_date": d.publication_date.isoformat() if d.publication_date else None,
                 "last_retrieved_at": d.last_retrieved_at.isoformat() if d.last_retrieved_at else None,
@@ -484,13 +490,15 @@ class D3ManualImportPayload(BaseModel):
     file_path: Optional[str] = Field(default=None, max_length=300)
     file_name: Optional[str] = Field(default=None, max_length=180)
     file_content: Optional[str] = None
+    mime_type: Optional[str] = Field(default=None, max_length=128)
+    is_base64: bool = False
     state_name: Optional[str] = Field(default=None, max_length=80)
     city_name: Optional[str] = Field(default=None, max_length=80)
     start_date: Optional[date] = None
     end_date: Optional[date] = None
     dry_run: bool = False
     confirmed: bool = False
-    preview_token: Optional[str] = Field(default=None, max_length=128)
+    preview_token: Optional[str] = Field(default=None, max_length=1024)
 
 
 class RegisterAuthorizedDatasetPayload(BaseModel):
@@ -506,6 +514,11 @@ class RegisterAuthorizedDatasetPayload(BaseModel):
     dataset_url: str = Field(default="https://partner-feed.authorized.local", max_length=500)
     license_status: str = Field(default="verified", max_length=32)
     approved_for_ingestion: bool = True
+    licensing_evidence: Optional[str] = Field(default=None, max_length=400)
+    allow_storage: bool = True
+    allow_commercial_use: bool = False
+    license_expires_at: Optional[str] = Field(default=None, max_length=64)
+    revocation_reason: Optional[str] = Field(default=None, max_length=240)
 
 
 @router.post("/official-datasets/register-authorized")
@@ -530,6 +543,11 @@ def register_authorized_official_dataset(
             dataset_url=payload.dataset_url,
             license_status=payload.license_status,
             approved_for_ingestion=payload.approved_for_ingestion,
+            licensing_evidence=payload.licensing_evidence,
+            allow_storage=payload.allow_storage,
+            allow_commercial_use=payload.allow_commercial_use,
+            license_expires_at=payload.license_expires_at,
+            revocation_reason=payload.revocation_reason,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -556,13 +574,19 @@ def preview_d3_manual_import(
         if not payload.file_name or payload.file_content is None:
             raise HTTPException(status_code=400, detail="Provide either file_path or (file_name and file_content).")
         try:
+            if payload.is_base64:
+                import base64 as _b64
+                raw_bytes = _b64.b64decode(payload.file_content.encode("ascii"), validate=True)
+            else:
+                raw_bytes = payload.file_content.encode("utf-8")
             saved = save_uploaded_manual_file(
                 payload.file_name,
-                payload.file_content.encode("utf-8"),
+                raw_bytes,
                 payload.source_slug,
+                mime_type=payload.mime_type,
             )
             target_path = str(saved)
-        except ValueError as exc:
+        except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
     outcome = preview_manual_dataset_import(
@@ -575,6 +599,7 @@ def preview_d3_manual_import(
         city_name=payload.city_name,
         start_date=payload.start_date,
         end_date=payload.end_date,
+        user_id=current_user.id,
     )
     record_audit_log(
         db,
@@ -612,6 +637,7 @@ def confirm_d3_manual_import(
         confirmed=True,
         preview_token=payload.preview_token,
         require_confirmation=True,
+        user_id=current_user.id,
     )
     if outcome.get("outcome_status") == "confirmation_required":
         raise HTTPException(status_code=400, detail=outcome.get("error") or "Invalid preview confirmation token.")
@@ -646,7 +672,13 @@ def trigger_d3_manual_import(
         start_date=payload.start_date,
         end_date=payload.end_date,
         dry_run=payload.dry_run,
+        confirmed=payload.confirmed,
+        preview_token=payload.preview_token,
+        require_confirmation=not payload.dry_run,
+        user_id=current_user.id,
     )
+    if outcome.get("outcome_status") == "confirmation_required":
+        raise HTTPException(status_code=400, detail=outcome.get("error") or "Preview confirmation required for non-dry-run HTTP imports.")
     record_audit_log(
         db,
         request,

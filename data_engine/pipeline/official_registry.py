@@ -1329,6 +1329,7 @@ def register_authorized_dataset(
 
     db.commit()
     db.refresh(row)
+    auth_out = get_dataset_authorization_state(row)
     return {
         "action": action,
         "dataset_key": row.dataset_key,
@@ -1336,5 +1337,10 @@ def register_authorized_dataset(
         "data_category": row.data_category,
         "license_status": row.license_status,
         "approved_for_ingestion": bool(row.approved_for_ingestion),
+        "is_ingestion_permitted": auth_out["permitted"],
+        "allow_storage": auth_out["allow_storage"],
+        "allow_commercial_use": auth_out["allow_commercial_use"],
+        "license_expires_at": auth_out["license_expires_at"],
+        "licensing_evidence": auth_out["licensing_evidence"],
         "acquisition_status": row.acquisition_status,
     }

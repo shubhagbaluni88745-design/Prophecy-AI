@@ -217,8 +217,8 @@ def test_d3_9_preview_confirm_and_all_four_property_pathways(client: TestClient,
         assert conf["records_deduplicated"] == 1
         assert conf["records_quarantined"] == 4
 
-        # Re-confirming identical file deduplicates cleanly without duplicates
-        rep_res = client.post(
+        # Replaying the exact same single-use preview_token must be refused (400)
+        replay_res = client.post(
             "/api/v1/system/d3/manual-import/confirm",
             json={
                 "source_slug": "licensed_listings_api",
@@ -227,6 +227,33 @@ def test_d3_9_preview_confirm_and_all_four_property_pathways(client: TestClient,
                 "file_path": prev["file_path"],
                 "confirmed": True,
                 "preview_token": prev["preview_token"],
+            },
+            headers=analyst_h,
+        )
+        assert replay_res.status_code == 400
+
+        # Obtaining a fresh preview token and confirming identical file deduplicates cleanly without duplicates
+        prev_rep = client.post(
+            "/api/v1/system/d3/manual-import/preview",
+            json={
+                "source_slug": "licensed_listings_api",
+                "dataset_key": "authorized_test_listings_d39",
+                "dataset_type": "property_listing",
+                "file_path": prev["file_path"],
+            },
+            headers=analyst_h,
+        )
+        assert prev_rep.status_code == 200
+        rep_tok = prev_rep.json()["preview_token"]
+        rep_res = client.post(
+            "/api/v1/system/d3/manual-import/confirm",
+            json={
+                "source_slug": "licensed_listings_api",
+                "dataset_key": "authorized_test_listings_d39",
+                "dataset_type": "property_listing",
+                "file_path": prev["file_path"],
+                "confirmed": True,
+                "preview_token": rep_tok,
             },
             headers=analyst_h,
         )
