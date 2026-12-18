@@ -62,7 +62,7 @@ def test_stage2_1_preview_token_expiry_user_binding_replay_and_direct_bypass(cli
     analyst_h = _login(client, "analyst@prophecy.ai", "ProphecyAnalyst!2026")
     admin_h = _login(client, "admin@prophecy.ai", "ProphecyAdmin!2026")
 
-    # Register clean test dataset
+    # Register clean test dataset (stays pending_review until explicit review)
     reg = client.post(
         "/api/v1/system/official-datasets/register-authorized",
         json={
@@ -81,8 +81,25 @@ def test_stage2_1_preview_token_expiry_user_binding_replay_and_direct_bypass(cli
         headers=admin_h,
     )
     assert reg.status_code == 200
-    assert reg.json()["allow_storage"] is True
+    assert reg.json()["approved_for_ingestion"] is False
+    assert reg.json()["allow_storage"] is False
     assert reg.json()["allow_commercial_use"] is False
+
+    # Explicit admin review sign-off grants storage-only authorization
+    rev = client.post(
+        "/api/v1/system/official-datasets/stage2_1_hardening_ds/review-authorization",
+        json={
+            "decision": "approve",
+            "allow_storage": True,
+            "allow_commercial_use": False,
+            "evidence_reference": "Executed Partner Storage Agreement ST21-AGMT-01",
+            "review_notes": "Storage-only analytical permission verified; commercial redistribution denied.",
+        },
+        headers=admin_h,
+    )
+    assert rev.status_code == 200
+    assert rev.json()["allow_storage"] is True
+    assert rev.json()["allow_commercial_use"] is False
 
     uploaded_file: Path | None = None
     try:
@@ -189,7 +206,10 @@ def test_stage2_1_preview_token_expiry_user_binding_replay_and_direct_bypass(cli
             user_id=99,
             ttl_seconds=-10,
         )
-        # Note min ttl_seconds=30 in constructor unless manually expired; verify explicit past payload via direct verify
+        from backend.app.db.models import PreviewConfirmationToken
+        with SessionLocal() as db:
+            db.query(PreviewConfirmationToken).filter(PreviewConfirmationToken.dataset_key == "stage2_1_hardening_ds").delete()
+            db.commit()
         assert exp_tok
         from backend.app.core.config import get_settings
         import hashlib, hmac

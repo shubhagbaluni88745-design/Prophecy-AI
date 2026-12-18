@@ -32,6 +32,7 @@ from data_engine.pipeline.d3_readiness import (
 )
 from data_engine.pipeline.ingestion_service import run_connector_sync
 from data_engine.pipeline.manual_import import (
+    PreviewSigningConfigurationError,
     execute_manual_official_import,
     preview_manual_dataset_import,
     save_uploaded_manual_file,
@@ -40,8 +41,11 @@ from data_engine.pipeline.official_registry import (
     attempt_lawful_dataset_acquisition,
     compute_geographic_coverage_matrix,
     ensure_official_source_and_dataset_registry,
+    get_dataset_authorization_state,
     is_ingestion_permitted,
+    list_dataset_authorization_reviews,
     register_authorized_dataset,
+    review_dataset_authorization,
 )
 from data_engine.pipeline.trust_report import compute_data_trust_and_provenance_report
 from ml_engine.anomaly.detector import run_anomaly_detection
@@ -328,11 +332,14 @@ def get_official_datasets(
                 "permitted_use": d.permitted_use,
                 "attribution_text": d.attribution_text,
                 "approved_for_ingestion": bool(d.approved_for_ingestion),
-                "is_ingestion_permitted": is_ingestion_permitted(d),
-                "allow_storage": bool((d.metadata_json or {}).get("allow_storage", d.approved_for_ingestion)),
-                "allow_commercial_use": bool((d.metadata_json or {}).get("allow_commercial_use", False)) and is_ingestion_permitted(d),
-                "license_expires_at": (d.metadata_json or {}).get("license_expires_at"),
-                "licensing_evidence": (d.metadata_json or {}).get("licensing_evidence"),
+                "is_ingestion_permitted": get_dataset_authorization_state(d)["permitted"],
+                "authorization_review_status": get_dataset_authorization_state(d)["authorization_review_status"],
+                "approved_by_email": get_dataset_authorization_state(d)["approved_by_email"],
+                "approved_at": get_dataset_authorization_state(d)["approved_at"],
+                "allow_storage": get_dataset_authorization_state(d)["allow_storage"],
+                "allow_commercial_use": get_dataset_authorization_state(d)["allow_commercial_use"],
+                "license_expires_at": get_dataset_authorization_state(d)["license_expires_at"],
+                "licensing_evidence": get_dataset_authorization_state(d)["licensing_evidence"],
                 "acquisition_status": d.acquisition_status,
                 "publication_date": d.publication_date.isoformat() if d.publication_date else None,
                 "last_retrieved_at": d.last_retrieved_at.isoformat() if d.last_retrieved_at else None,
@@ -521,6 +528,15 @@ class RegisterAuthorizedDatasetPayload(BaseModel):
     revocation_reason: Optional[str] = Field(default=None, max_length=240)
 
 
+class ReviewDatasetAuthorizationPayload(BaseModel):
+    decision: str = Field(..., pattern="^(approve|reject|revoke)$")
+    allow_storage: bool = False
+    allow_commercial_use: bool = False
+    evidence_reference: str = Field(..., min_length=8, max_length=400)
+    review_notes: str = Field(..., min_length=10, max_length=1000)
+    license_expires_at: Optional[str] = Field(default=None, max_length=64)
+
+
 @router.post("/official-datasets/register-authorized")
 def register_authorized_official_dataset(
     payload: RegisterAuthorizedDatasetPayload,
@@ -548,6 +564,7 @@ def register_authorized_official_dataset(
             allow_commercial_use=payload.allow_commercial_use,
             license_expires_at=payload.license_expires_at,
             revocation_reason=payload.revocation_reason,
+            submitted_by_email=current_user.email,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -557,9 +574,55 @@ def register_authorized_official_dataset(
         action="register_authorized_dataset",
         resource="/system/official-datasets/register-authorized",
         user=current_user,
-        details=f"source={payload.source_slug}, dataset={payload.dataset_key}, action={outcome['action']}",
+        details=f"source={payload.source_slug}, dataset={payload.dataset_key}, review={outcome['authorization_review_status']}",
     )
     return outcome
+
+
+@router.post("/official-datasets/{dataset_key}/review-authorization")
+def review_official_dataset_authorization(
+    dataset_key: str,
+    payload: ReviewDatasetAuthorizationPayload,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("admin")),
+):
+    try:
+        outcome = review_dataset_authorization(
+            db,
+            dataset_key=dataset_key,
+            reviewer_user_id=current_user.id,
+            reviewer_email=current_user.email,
+            decision=payload.decision,
+            allow_storage=payload.allow_storage,
+            allow_commercial_use=payload.allow_commercial_use,
+            evidence_reference=payload.evidence_reference,
+            review_notes=payload.review_notes,
+            license_expires_at=payload.license_expires_at,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    record_audit_log(
+        db,
+        request,
+        action="review_dataset_authorization",
+        resource=f"/system/official-datasets/{dataset_key}/review-authorization",
+        user=current_user,
+        details=f"decision={payload.decision}, storage={outcome['allow_storage']}, commercial={outcome['allow_commercial_use']}",
+    )
+    return outcome
+
+
+@router.get("/official-datasets/{dataset_key}/authorization-reviews")
+def get_official_dataset_authorization_reviews(
+    dataset_key: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("analyst", "admin")),
+):
+    try:
+        return {"dataset_key": dataset_key, "reviews": list_dataset_authorization_reviews(db, dataset_key)}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
 
 
 @router.post("/d3/manual-import/preview")
@@ -589,18 +652,21 @@ def preview_d3_manual_import(
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
-    outcome = preview_manual_dataset_import(
-        db,
-        source_slug=payload.source_slug,
-        dataset_key=payload.dataset_key,
-        dataset_type=payload.dataset_type,
-        file_path=target_path,
-        state_name=payload.state_name,
-        city_name=payload.city_name,
-        start_date=payload.start_date,
-        end_date=payload.end_date,
-        user_id=current_user.id,
-    )
+    try:
+        outcome = preview_manual_dataset_import(
+            db,
+            source_slug=payload.source_slug,
+            dataset_key=payload.dataset_key,
+            dataset_type=payload.dataset_type,
+            file_path=target_path,
+            state_name=payload.state_name,
+            city_name=payload.city_name,
+            start_date=payload.start_date,
+            end_date=payload.end_date,
+            user_id=current_user.id,
+        )
+    except PreviewSigningConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
     record_audit_log(
         db,
         request,
@@ -623,22 +689,25 @@ def confirm_d3_manual_import(
         raise HTTPException(status_code=400, detail="confirmed=true and preview_token are required before ingestion.")
     if not payload.file_path:
         raise HTTPException(status_code=400, detail="file_path from preview response is required.")
-    outcome = execute_manual_official_import(
-        db,
-        source_slug=payload.source_slug,
-        dataset_key=payload.dataset_key,
-        dataset_type=payload.dataset_type,
-        file_path=payload.file_path,
-        state_name=payload.state_name,
-        city_name=payload.city_name,
-        start_date=payload.start_date,
-        end_date=payload.end_date,
-        dry_run=False,
-        confirmed=True,
-        preview_token=payload.preview_token,
-        require_confirmation=True,
-        user_id=current_user.id,
-    )
+    try:
+        outcome = execute_manual_official_import(
+            db,
+            source_slug=payload.source_slug,
+            dataset_key=payload.dataset_key,
+            dataset_type=payload.dataset_type,
+            file_path=payload.file_path,
+            state_name=payload.state_name,
+            city_name=payload.city_name,
+            start_date=payload.start_date,
+            end_date=payload.end_date,
+            dry_run=False,
+            confirmed=True,
+            preview_token=payload.preview_token,
+            require_confirmation=True,
+            user_id=current_user.id,
+        )
+    except PreviewSigningConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
     if outcome.get("outcome_status") == "confirmation_required":
         raise HTTPException(status_code=400, detail=outcome.get("error") or "Invalid preview confirmation token.")
     record_audit_log(
@@ -661,22 +730,25 @@ def trigger_d3_manual_import(
 ):
     if not payload.file_path:
         raise HTTPException(status_code=400, detail="file_path is required.")
-    outcome = execute_manual_official_import(
-        db,
-        source_slug=payload.source_slug,
-        dataset_key=payload.dataset_key,
-        dataset_type=payload.dataset_type,
-        file_path=payload.file_path,
-        state_name=payload.state_name,
-        city_name=payload.city_name,
-        start_date=payload.start_date,
-        end_date=payload.end_date,
-        dry_run=payload.dry_run,
-        confirmed=payload.confirmed,
-        preview_token=payload.preview_token,
-        require_confirmation=not payload.dry_run,
-        user_id=current_user.id,
-    )
+    try:
+        outcome = execute_manual_official_import(
+            db,
+            source_slug=payload.source_slug,
+            dataset_key=payload.dataset_key,
+            dataset_type=payload.dataset_type,
+            file_path=payload.file_path,
+            state_name=payload.state_name,
+            city_name=payload.city_name,
+            start_date=payload.start_date,
+            end_date=payload.end_date,
+            dry_run=payload.dry_run,
+            confirmed=payload.confirmed,
+            preview_token=payload.preview_token,
+            require_confirmation=not payload.dry_run,
+            user_id=current_user.id,
+        )
+    except PreviewSigningConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
     if outcome.get("outcome_status") == "confirmation_required":
         raise HTTPException(status_code=400, detail=outcome.get("error") or "Preview confirmation required for non-dry-run HTTP imports.")
     record_audit_log(

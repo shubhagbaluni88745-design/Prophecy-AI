@@ -27,6 +27,7 @@ from backend.app.core.logging import redact_secrets
 from backend.app.db.models import (
     AcquisitionAttempt,
     City,
+    DatasetAuthorizationReview,
     DataSource,
     District,
     EconomicIndicator,
@@ -696,6 +697,11 @@ def ensure_official_source_and_dataset_registry(db: Session) -> Dict[str, Any]:
                 acq_status = row.acquisition_status
 
         if not row:
+            is_baseline_official = bool(
+                ddef["approved_for_ingestion"]
+                and ddef["license_status"] == "verified"
+                and str(ddef["source_classification"]).startswith("official_")
+            )
             row = OfficialDataset(
                 dataset_key=ddef["dataset_key"],
                 source_id=ds.id,
@@ -715,6 +721,14 @@ def ensure_official_source_and_dataset_registry(db: Session) -> Dict[str, Any]:
                 permitted_use=ddef["permitted_use"],
                 attribution_text=ddef["attribution_text"],
                 approved_for_ingestion=bool(ddef["approved_for_ingestion"]),
+                authorization_review_status="approved" if is_baseline_official else "unreviewed",
+                approved_by_email="system-d3-baseline@prophecy.ai" if is_baseline_official else None,
+                approved_at=now if is_baseline_official else None,
+                allow_storage=is_baseline_official,
+                allow_commercial_use=False,
+                licensing_evidence_summary=(
+                    "D2/D3 built-in official authority dataset baseline" if is_baseline_official else ""
+                ),
                 acquisition_status=acq_status,
                 publication_date=ddef.get("publication_date"),
                 last_retrieved_at=now if rel_local else None,
@@ -730,6 +744,11 @@ def ensure_official_source_and_dataset_registry(db: Session) -> Dict[str, Any]:
             db.add(row)
             datasets_created += 1
         else:
+            is_baseline_official = bool(
+                ddef["approved_for_ingestion"]
+                and ddef["license_status"] == "verified"
+                and str(ddef["source_classification"]).startswith("official_")
+            )
             row.source_id = ds.id
             row.title = ddef["title"]
             row.publisher = ddef["publisher"]
@@ -747,6 +766,14 @@ def ensure_official_source_and_dataset_registry(db: Session) -> Dict[str, Any]:
             row.permitted_use = ddef["permitted_use"]
             row.attribution_text = ddef["attribution_text"]
             row.approved_for_ingestion = bool(ddef["approved_for_ingestion"])
+            if is_baseline_official and row.authorization_review_status == "unreviewed":
+                row.authorization_review_status = "approved"
+                row.approved_by_email = "system-d3-baseline@prophecy.ai"
+                row.approved_at = row.approved_at or now
+                row.allow_storage = True
+                row.allow_commercial_use = False
+                if not row.licensing_evidence_summary:
+                    row.licensing_evidence_summary = "D2/D3 built-in official authority dataset baseline"
             row.acquisition_status = acq_status
             if ddef.get("publication_date"):
                 row.publication_date = ddef["publication_date"]
@@ -789,28 +816,57 @@ def _parse_optional_expiry(raw_val: Any) -> Optional[datetime]:
 
 
 def get_dataset_authorization_state(dataset: OfficialDataset) -> Dict[str, Any]:
-    """Computes live licence/expiry/revocation and storage vs commercial usage state for an OfficialDataset."""
+    """
+    Computes live licence, review-signoff, expiry/revocation, and storage vs commercial permission state.
+    Operator-submitted licensing metadata (`pending_review`/`unreviewed`) never grants ingestion permission
+    without explicit reviewed approval (`authorization_review_status == 'approved'`).
+    """
     meta = dataset.metadata_json if isinstance(dataset.metadata_json, dict) else {}
-    exp_raw = meta.get("license_expires_at") or meta.get("expires_at")
-    exp_dt = _parse_optional_expiry(exp_raw)
+    col_exp = getattr(dataset, "license_expires_at", None)
+    exp_raw = meta.get("license_expires_at") or meta.get("expires_at") or (col_exp.isoformat() if col_exp else None)
+    exp_dt = col_exp if isinstance(col_exp, datetime) else _parse_optional_expiry(exp_raw)
+    if exp_dt is not None and exp_dt.tzinfo is None:
+        exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+
+    rev_status = (getattr(dataset, "authorization_review_status", None) or "unreviewed").strip().lower()
     is_expired = bool(exp_dt is not None and exp_dt <= _utcnow()) or dataset.license_status == "expired"
-    is_revoked = bool(meta.get("revoked_at")) or dataset.license_status == "revoked"
+    is_revoked = (
+        bool(meta.get("revoked_at"))
+        or dataset.license_status == "revoked"
+        or rev_status == "revoked"
+    )
+    approved_by_email = getattr(dataset, "approved_by_email", None)
+    approved_at = getattr(dataset, "approved_at", None)
+    is_reviewed_approved = (
+        rev_status == "approved"
+        and bool(approved_by_email)
+        and approved_at is not None
+    )
+
+    col_storage = getattr(dataset, "allow_storage", None)
+    col_comm = getattr(dataset, "allow_commercial_use", None)
+    raw_storage = bool(col_storage) if col_storage is not None else bool(meta.get("allow_storage", False))
+    raw_comm = bool(col_comm) if col_comm is not None else bool(meta.get("allow_commercial_use", False))
+
     permitted = bool(
         dataset.approved_for_ingestion
         and dataset.license_status == "verified"
+        and is_reviewed_approved
+        and raw_storage
         and not is_expired
         and not is_revoked
     )
-    allow_storage = bool(meta.get("allow_storage", permitted))
-    allow_commercial_use = bool(meta.get("allow_commercial_use", False)) and permitted
     return {
         "permitted": permitted,
+        "authorization_review_status": rev_status,
+        "approved_by_email": approved_by_email,
+        "approved_at": approved_at.isoformat() if isinstance(approved_at, datetime) else approved_at,
         "is_expired": is_expired,
         "is_revoked": is_revoked,
         "license_expires_at": exp_raw,
-        "allow_storage": allow_storage,
-        "allow_commercial_use": allow_commercial_use,
-        "licensing_evidence": meta.get("licensing_evidence"),
+        "allow_storage": bool(raw_storage and permitted),
+        "allow_commercial_use": bool(raw_comm and permitted),
+        "licensing_evidence": getattr(dataset, "licensing_evidence_summary", None) or meta.get("licensing_evidence"),
     }
 
 
@@ -1204,6 +1260,16 @@ def compute_geographic_coverage_matrix(db: Session) -> Dict[str, Any]:
     }
 
 
+def _is_bare_url_evidence(text: str) -> bool:
+    s = (text or "").strip()
+    if not s:
+        return True
+    low = s.lower()
+    if (low.startswith("http://") or low.startswith("https://")) and " " not in s:
+        return True
+    return False
+
+
 def register_authorized_dataset(
     db: Session,
     *,
@@ -1218,17 +1284,20 @@ def register_authorized_dataset(
     attribution_text: str,
     dataset_url: str = "https://partner-feed.authorized.local",
     license_status: str = "verified",
-    approved_for_ingestion: bool = True,
+    approved_for_ingestion: bool = False,
     licensing_evidence: Optional[str] = None,
-    allow_storage: bool = True,
+    allow_storage: bool = False,
     allow_commercial_use: bool = False,
     license_expires_at: Optional[str] = None,
     revocation_reason: Optional[str] = None,
+    submitted_by_email: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Admin workflow to register or authorize a verified external/partner dataset under an existing DataSource.
-    Enforces non-empty licensing & attribution documentation, storage vs commercial use separation,
-    and blocks restricted/unverified/expired/revoked licences from approval.
+    Registers or updates operator-submitted dataset licensing metadata under an existing DataSource.
+    Strictly distinguishes submitted metadata (`pending_review`) from explicit admin review sign-off:
+    - Never grants `approved_for_ingestion=True` or `authorization_review_status='approved'` automatically.
+    - Never accepts a raw URL or arbitrary unreviewed string in `licensing_evidence` as proof of permission.
+    - Requires a subsequent `review_dataset_authorization` decision before official imports are permitted.
     """
     ensure_official_source_and_dataset_registry(db)
     src = db.query(DataSource).filter(DataSource.slug == source_slug).first()
@@ -1257,32 +1326,43 @@ def register_authorized_dataset(
 
     if license_status != "verified" and approved_for_ingestion:
         raise ValueError(
-            f"Cannot mark dataset approved_for_ingestion=True while license_status='{license_status}'."
+            f"Cannot request approved_for_ingestion=True while license_status='{license_status}'."
         )
 
     exp_dt = _parse_optional_expiry(license_expires_at)
     if license_expires_at and exp_dt is None:
         raise ValueError("Invalid license_expires_at format (expected ISO-8601 date or datetime).")
     if exp_dt is not None and exp_dt <= _utcnow() and approved_for_ingestion:
-        raise ValueError("Cannot mark dataset approved_for_ingestion=True with an already-expired licence date.")
+        raise ValueError("Cannot request authorization with an already-expired licence date.")
 
     existing = db.query(OfficialDataset).filter(OfficialDataset.dataset_key == dataset_key).first()
     now = _utcnow()
     prev_meta = dict(existing.metadata_json or {}) if existing and isinstance(existing.metadata_json, dict) else {}
+    submitted_evidence = (licensing_evidence or "").strip()
+    new_review_status = "revoked" if license_status == "revoked" else "pending_review"
     new_meta = {
         **prev_meta,
-        "licensing_evidence": (licensing_evidence or f"{license_name}: {permitted_use}")[:400],
-        "allow_storage": bool(allow_storage),
-        "allow_commercial_use": bool(allow_commercial_use),
+        "submitted_metadata": {
+            "submitted_by_email": submitted_by_email,
+            "submitted_at": now.isoformat(),
+            "requested_allow_storage": bool(allow_storage),
+            "requested_allow_commercial_use": bool(allow_commercial_use),
+            "requested_license_status": license_status,
+            "submitted_evidence": submitted_evidence[:400] if submitted_evidence else None,
+        },
+        "licensing_evidence": (submitted_evidence or f"Operator submission ({license_name}): awaiting review")[:400],
+        "allow_storage": False,
+        "allow_commercial_use": False,
         "license_expires_at": license_expires_at,
         "revoked_at": now.isoformat() if license_status == "revoked" else None,
         "revocation_reason": revocation_reason[:240] if (revocation_reason and license_status == "revoked") else None,
     }
-    is_perm = bool(
-        approved_for_ingestion
-        and license_status == "verified"
-        and (exp_dt is None or exp_dt > now)
+    ev_summary = (
+        f"Operator-submitted (unreviewed): {submitted_evidence[:320]}"
+        if submitted_evidence
+        else f"Operator-submitted (unreviewed): {license_name[:120]}"
     )
+
     if existing:
         existing.source_id = src.id
         existing.title = title[:220]
@@ -1294,9 +1374,16 @@ def register_authorized_dataset(
         existing.license_status = license_status
         existing.permitted_use = permitted_use
         existing.attribution_text = attribution_text[:300]
-        existing.approved_for_ingestion = is_perm
-        existing.acquisition_status = "approved_for_ingestion" if is_perm else "access_restricted"
-        existing.last_verified_at = now if license_status == "verified" else existing.last_verified_at
+        existing.approved_for_ingestion = False
+        existing.authorization_review_status = new_review_status
+        existing.approved_by_user_id = None
+        existing.approved_by_email = None
+        existing.approved_at = None
+        existing.allow_storage = False
+        existing.allow_commercial_use = False
+        existing.license_expires_at = exp_dt
+        existing.licensing_evidence_summary = ev_summary
+        existing.acquisition_status = "access_restricted" if license_status in {"restricted", "expired", "revoked"} else "licence_review_required"
         existing.metadata_json = new_meta
         row = existing
         action = "updated"
@@ -1310,7 +1397,7 @@ def register_authorized_dataset(
             dataset_url=dataset_url[:500],
             data_category=data_category,
             geographic_resolution=geographic_resolution[:32],
-            temporal_coverage="Authorized import ready",
+            temporal_coverage="Awaiting authorization review",
             update_frequency="on_demand",
             access_method="manual_authorized_import",
             available_formats_json=["CSV", "JSON", "XLSX"],
@@ -1318,11 +1405,19 @@ def register_authorized_dataset(
             license_status=license_status,
             permitted_use=permitted_use,
             attribution_text=attribution_text[:300],
-            approved_for_ingestion=is_perm,
-            acquisition_status="approved_for_ingestion" if is_perm else "access_restricted",
-            last_verified_at=now if license_status == "verified" else None,
+            approved_for_ingestion=False,
+            authorization_review_status=new_review_status,
+            approved_by_user_id=None,
+            approved_by_email=None,
+            approved_at=None,
+            allow_storage=False,
+            allow_commercial_use=False,
+            license_expires_at=exp_dt,
+            licensing_evidence_summary=ev_summary,
+            acquisition_status="access_restricted" if license_status in {"restricted", "expired", "revoked"} else "licence_review_required",
+            last_verified_at=None,
             metadata_json=new_meta,
-            known_limitations="Ingested only via validated, provenance-enforced import.",
+            known_limitations="Ingested only after explicit admin authorization review & validated provenance.",
         )
         db.add(row)
         action = "created"
@@ -1336,11 +1431,174 @@ def register_authorized_dataset(
         "source_slug": src.slug,
         "data_category": row.data_category,
         "license_status": row.license_status,
+        "authorization_review_status": auth_out["authorization_review_status"],
         "approved_for_ingestion": bool(row.approved_for_ingestion),
         "is_ingestion_permitted": auth_out["permitted"],
         "allow_storage": auth_out["allow_storage"],
         "allow_commercial_use": auth_out["allow_commercial_use"],
+        "approved_by_email": auth_out["approved_by_email"],
+        "approved_at": auth_out["approved_at"],
         "license_expires_at": auth_out["license_expires_at"],
         "licensing_evidence": auth_out["licensing_evidence"],
         "acquisition_status": row.acquisition_status,
     }
+
+
+def review_dataset_authorization(
+    db: Session,
+    *,
+    dataset_key: str,
+    reviewer_user_id: Optional[int],
+    reviewer_email: str,
+    decision: str,
+    allow_storage: bool,
+    allow_commercial_use: bool,
+    evidence_reference: str,
+    review_notes: str,
+    license_expires_at: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Explicit administrator review step required before an OfficialDataset can ingest data.
+    Records who reviewed/approved, when, exact storage/commercial permissions granted,
+    and rejects bare URLs or empty evidence references.
+    """
+    ensure_official_source_and_dataset_registry(db)
+    ds_row = db.query(OfficialDataset).filter(OfficialDataset.dataset_key == dataset_key).first()
+    if not ds_row:
+        raise ValueError(f"Unknown dataset_key '{dataset_key}'.")
+
+    norm_decision = (decision or "").strip().lower()
+    if norm_decision not in {"approve", "reject", "revoke"}:
+        raise ValueError("decision must be one of: approve, reject, revoke.")
+
+    ev_clean = (evidence_reference or "").strip()
+    notes_clean = (review_notes or "").strip()
+    if len(ev_clean) < 8 or _is_bare_url_evidence(ev_clean):
+        raise ValueError(
+            "evidence_reference must document reviewed licensing authority/contract/terms (>=8 chars) and cannot be merely a bare URL."
+        )
+    if len(notes_clean) < 10:
+        raise ValueError("review_notes (>=10 chars) explaining permission scope are required.")
+
+    now = _utcnow()
+    exp_dt = _parse_optional_expiry(license_expires_at) if license_expires_at is not None else ds_row.license_expires_at
+    if license_expires_at is not None and exp_dt is None:
+        raise ValueError("Invalid license_expires_at format (expected ISO-8601 date or datetime).")
+
+    if norm_decision == "approve":
+        if ds_row.license_status != "verified":
+            raise ValueError(
+                f"Cannot approve ingestion while dataset license_status='{ds_row.license_status}' (must be 'verified')."
+            )
+        if not allow_storage:
+            raise ValueError("Approving a dataset for ingestion requires allow_storage=True.")
+        if exp_dt is not None and exp_dt <= now:
+            raise ValueError("Cannot approve a dataset whose licence has already expired.")
+
+    eff_storage = bool(allow_storage) if norm_decision == "approve" else False
+    eff_commercial = bool(allow_commercial_use) if norm_decision == "approve" else False
+
+    review_row = DatasetAuthorizationReview(
+        dataset_id=ds_row.id,
+        reviewer_user_id=reviewer_user_id,
+        reviewer_email=reviewer_email[:180],
+        decision=norm_decision,
+        approved_allow_storage=eff_storage,
+        approved_allow_commercial_use=eff_commercial,
+        license_status_at_review=ds_row.license_status,
+        license_expires_at=exp_dt,
+        evidence_reference=ev_clean[:400],
+        review_notes=notes_clean,
+        reviewed_at=now,
+    )
+    db.add(review_row)
+
+    meta = dict(ds_row.metadata_json or {}) if isinstance(ds_row.metadata_json, dict) else {}
+    if norm_decision == "approve":
+        ds_row.authorization_review_status = "approved"
+        ds_row.approved_for_ingestion = True
+        ds_row.approved_by_user_id = reviewer_user_id
+        ds_row.approved_by_email = reviewer_email[:180]
+        ds_row.approved_at = now
+        ds_row.allow_storage = eff_storage
+        ds_row.allow_commercial_use = eff_commercial
+        ds_row.license_expires_at = exp_dt
+        ds_row.licensing_evidence_summary = ev_clean[:400]
+        ds_row.last_verified_at = now
+        ds_row.acquisition_status = "approved_for_ingestion"
+        meta["allow_storage"] = eff_storage
+        meta["allow_commercial_use"] = eff_commercial
+        meta["licensing_evidence"] = ev_clean[:400]
+        meta["license_expires_at"] = license_expires_at or (exp_dt.isoformat() if exp_dt else None)
+        meta["revoked_at"] = None
+    elif norm_decision == "reject":
+        ds_row.authorization_review_status = "rejected"
+        ds_row.approved_for_ingestion = False
+        ds_row.approved_by_user_id = None
+        ds_row.approved_by_email = None
+        ds_row.approved_at = None
+        ds_row.allow_storage = False
+        ds_row.allow_commercial_use = False
+        ds_row.licensing_evidence_summary = f"Rejected ({reviewer_email}): {ev_clean[:300]}"
+        ds_row.acquisition_status = "access_restricted"
+        meta["allow_storage"] = False
+        meta["allow_commercial_use"] = False
+    else:  # revoke
+        ds_row.authorization_review_status = "revoked"
+        ds_row.license_status = "revoked"
+        ds_row.approved_for_ingestion = False
+        ds_row.allow_storage = False
+        ds_row.allow_commercial_use = False
+        ds_row.licensing_evidence_summary = f"Revoked ({reviewer_email}): {ev_clean[:300]}"
+        ds_row.acquisition_status = "access_restricted"
+        meta["allow_storage"] = False
+        meta["allow_commercial_use"] = False
+        meta["revoked_at"] = now.isoformat()
+        meta["revocation_reason"] = notes_clean[:240]
+
+    ds_row.metadata_json = meta
+    db.commit()
+    db.refresh(ds_row)
+    db.refresh(review_row)
+    auth_out = get_dataset_authorization_state(ds_row)
+    return {
+        "review_id": review_row.id,
+        "dataset_key": ds_row.dataset_key,
+        "decision": norm_decision,
+        "reviewer_email": review_row.reviewer_email,
+        "reviewed_at": review_row.reviewed_at.isoformat(),
+        "authorization_review_status": auth_out["authorization_review_status"],
+        "approved_for_ingestion": bool(ds_row.approved_for_ingestion),
+        "is_ingestion_permitted": auth_out["permitted"],
+        "allow_storage": auth_out["allow_storage"],
+        "allow_commercial_use": auth_out["allow_commercial_use"],
+        "license_expires_at": auth_out["license_expires_at"],
+        "evidence_reference": review_row.evidence_reference,
+    }
+
+
+def list_dataset_authorization_reviews(db: Session, dataset_key: str) -> List[Dict[str, Any]]:
+    ds_row = db.query(OfficialDataset).filter(OfficialDataset.dataset_key == dataset_key).first()
+    if not ds_row:
+        raise ValueError(f"Unknown dataset_key '{dataset_key}'.")
+    rows = (
+        db.query(DatasetAuthorizationReview)
+        .filter(DatasetAuthorizationReview.dataset_id == ds_row.id)
+        .order_by(DatasetAuthorizationReview.id.desc())
+        .all()
+    )
+    return [
+        {
+            "id": r.id,
+            "decision": r.decision,
+            "reviewer_email": r.reviewer_email,
+            "reviewed_at": r.reviewed_at.isoformat() if r.reviewed_at else None,
+            "approved_allow_storage": bool(r.approved_allow_storage),
+            "approved_allow_commercial_use": bool(r.approved_allow_commercial_use),
+            "license_status_at_review": r.license_status_at_review,
+            "license_expires_at": r.license_expires_at.isoformat() if r.license_expires_at else None,
+            "evidence_reference": r.evidence_reference,
+            "review_notes": r.review_notes,
+        }
+        for r in rows
+    ]

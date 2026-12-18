@@ -94,8 +94,26 @@ def test_d3_9_register_authorized_dataset_rbac_and_licence_guard(client: TestCli
 
         res = client.post("/api/v1/system/official-datasets/register-authorized", json=payload, headers=admin_h)
         assert res.status_code == 200
-        assert res.json()["approved_for_ingestion"] is True
+        # Registering operator metadata stays pending_review & unapproved until explicit review
+        assert res.json()["approved_for_ingestion"] is False
+        assert res.json()["authorization_review_status"] == "pending_review"
         assert res.json()["data_category"] == "asking_listings"
+
+        rev = client.post(
+            "/api/v1/system/official-datasets/authorized_fixture_listings_feed/review-authorization",
+            json={
+                "decision": "approve",
+                "allow_storage": True,
+                "allow_commercial_use": False,
+                "evidence_reference": "Signed Partner Agreement D39-AUTH-2026 Clause 4",
+                "review_notes": "Admin verified internal analytics storage licence; commercial resale prohibited.",
+            },
+            headers=admin_h,
+        )
+        assert rev.status_code == 200
+        assert rev.json()["approved_for_ingestion"] is True
+        assert rev.json()["allow_storage"] is True
+        assert rev.json()["allow_commercial_use"] is False
     finally:
         with SessionLocal() as db:
             db.query(OfficialDataset).filter(OfficialDataset.dataset_key == "authorized_fixture_listings_feed").delete()
@@ -139,11 +157,26 @@ def test_d3_9_preview_confirm_and_all_four_property_pathways(client: TestClient,
                 "permitted_use": "Automated test verification only",
                 "attribution_text": "Test Fixture Attribution",
                 "license_status": "verified",
-                "approved_for_ingestion": True,
+                "approved_for_ingestion": False,
             },
             headers=admin_h,
         )
         assert reg_res.status_code == 200
+        assert reg_res.json()["approved_for_ingestion"] is False
+
+        rev_res = client.post(
+            "/api/v1/system/official-datasets/authorized_test_listings_d39/review-authorization",
+            json={
+                "decision": "approve",
+                "allow_storage": True,
+                "allow_commercial_use": False,
+                "evidence_reference": "Test Fixture Authorization Contract D39-01",
+                "review_notes": "Approved storage-only automated E2E fixture verification.",
+            },
+            headers=admin_h,
+        )
+        assert rev_res.status_code == 200
+        assert rev_res.json()["approved_for_ingestion"] is True
 
         # 1. PropertyListing CSV upload -> Preview (must NOT write DB rows!) -> Tamper blocked -> Confirm
         csv_body = (

@@ -26,6 +26,9 @@ os.environ["MODEL_ARTIFACTS_DIR"] = str(TEST_ARTIFACTS_DIR)
 os.environ["DATA_RAW_DIR"] = str(TEST_RAW_DIR)
 os.environ["RATE_LIMIT_DEFAULT"] = "1000/minute"
 os.environ["RATE_LIMIT_AGENT"] = "1000/minute"
+os.environ["APP_ENV"] = "test"
+os.environ["SECRET_KEY"] = "prophecy-isolated-pytest-signing-key-2026-32bytes-ok"
+os.environ["PREVIEW_TOKEN_SIGNING_KEY"] = ""
 
 from backend.app.core.config import get_settings
 

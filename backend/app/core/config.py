@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     SECRET_KEY: str = Field(
         default="dev-only-insecure-secret-key-change-in-production-32bytes"
     )
+    PREVIEW_TOKEN_SIGNING_KEY: str = Field(default="")
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
@@ -116,6 +117,11 @@ def validate_runtime_security(settings: Settings) -> List[str]:
             raise RuntimeError(
                 "Refusing startup in production/staging with weak or placeholder SECRET_KEY. "
                 "Generate a >=32-byte cryptographic key before starting."
+            )
+        p_key = (settings.PREVIEW_TOKEN_SIGNING_KEY or "").strip()
+        if p_key and (len(p_key) < 32 or any(m.lower() in p_key.lower() for m in weak_markers)):
+            raise RuntimeError(
+                "Refusing startup in production/staging with weak or placeholder PREVIEW_TOKEN_SIGNING_KEY."
             )
         if has_wildcard_cors or not settings.cors_origins_list:
             raise RuntimeError(

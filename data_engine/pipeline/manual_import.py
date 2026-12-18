@@ -13,21 +13,22 @@ from __future__ import annotations
 
 import argparse
 import base64
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import hashlib
 import hmac
 import json
 from pathlib import Path
 import re
 import secrets
-import threading
 from typing import Any, Dict, List, Optional
 
+from sqlalchemy import or_, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import BASE_DIR, get_settings
 from backend.app.core.logging import redact_secrets
-from backend.app.db.models import AcquisitionAttempt, DataSource, OfficialDataset
+from backend.app.db.models import AcquisitionAttempt, DataSource, OfficialDataset, PreviewConfirmationToken
 from backend.app.db.session import SessionLocal
 from data_engine.connectors.bulk_parsers import file_sha256, read_tabular_file, validate_safe_tabular_bytes
 from data_engine.pipeline.d3_readiness import BackfillRequest, run_controlled_backfill
@@ -92,17 +93,45 @@ def _resolve_safe_manual_path(
     return resolved
 
 
-_EPHEMERAL_PREVIEW_SECRET = secrets.token_bytes(32)
-_CONSUMED_PREVIEW_LOCK = threading.Lock()
-_CONSUMED_PREVIEW_JTIS: Dict[str, int] = {}
 DEFAULT_PREVIEW_TTL_SECONDS = 1800
+_DEV_DEFAULT_SECRET = "dev-only-insecure-secret-key-change-in-production-32bytes"
+_WEAK_SECRET_MARKERS = ("dev-only-insecure", "change_me", "changeme", "placeholder", "insecure")
 
 
-def _preview_signing_key() -> bytes:
-    configured = (get_settings().SECRET_KEY or "").strip()
-    if configured:
-        return configured.encode("utf-8")
-    return _EPHEMERAL_PREVIEW_SECRET
+class PreviewSigningConfigurationError(RuntimeError):
+    """Raised when confirmation token signing secret is missing, short, or unsafe for the active environment."""
+
+
+def _resolve_preview_signing_key() -> bytes:
+    """
+    Resolves a stable, configured HMAC signing key for confirmation tokens.
+    Never falls back to an ephemeral process-local secret; fails closed on invalid config.
+    """
+    settings = get_settings()
+    custom_key = (getattr(settings, "PREVIEW_TOKEN_SIGNING_KEY", "") or "").strip()
+    secret = custom_key or (settings.SECRET_KEY or "").strip()
+    env_name = (settings.APP_ENV or "development").strip().lower()
+    is_non_prod_local = env_name in {"development", "test", "testing"}
+
+    if not secret:
+        raise PreviewSigningConfigurationError(
+            "Confirmation token signing key is missing. Set SECRET_KEY (or PREVIEW_TOKEN_SIGNING_KEY) >= 32 bytes."
+        )
+    if len(secret) < 32:
+        raise PreviewSigningConfigurationError(
+            "Confirmation token signing key must be at least 32 characters."
+        )
+    if secret.lower() == "secret" or any(m in secret.lower() for m in ("change_me", "changeme", "placeholder")):
+        raise PreviewSigningConfigurationError(
+            "Confirmation token signing key contains a placeholder marker; replace with a cryptographic key."
+        )
+    if not is_non_prod_local and (
+        secret == _DEV_DEFAULT_SECRET or any(m in secret.lower() for m in _WEAK_SECRET_MARKERS)
+    ):
+        raise PreviewSigningConfigurationError(
+            f"Refusing confirmation token signing in APP_ENV='{env_name}' with development/weak default secret."
+        )
+    return secret.encode("utf-8")
 
 
 def _compute_preview_token(
@@ -113,9 +142,15 @@ def _compute_preview_token(
     *,
     user_id: Optional[int] = None,
     ttl_seconds: int = DEFAULT_PREVIEW_TTL_SECONDS,
+    db: Optional[Session] = None,
 ) -> str:
-    now_ts = int(_utcnow().timestamp())
-    exp_ts = now_ts + max(30, int(ttl_seconds))
+    signing_key = _resolve_preview_signing_key()
+    now_dt = _utcnow()
+    now_ts = int(now_dt.timestamp())
+    eff_ttl = max(1, int(ttl_seconds))
+    exp_ts = now_ts + eff_ttl
+    exp_dt = now_dt + timedelta(seconds=eff_ttl)
+    jti = secrets.token_hex(16)
     payload = {
         "v": 2,
         "src": source_slug,
@@ -125,12 +160,29 @@ def _compute_preview_token(
         "uid": user_id,
         "iat": now_ts,
         "exp": exp_ts,
-        "jti": secrets.token_hex(12),
+        "jti": jti,
     }
     raw_b64 = base64.urlsafe_b64encode(
         json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
     ).decode("ascii").rstrip("=")
-    sig = hmac.new(_preview_signing_key(), raw_b64.encode("ascii"), hashlib.sha256).hexdigest()
+    sig = hmac.new(signing_key, raw_b64.encode("ascii"), hashlib.sha256).hexdigest()
+
+    if db is not None:
+        db.add(
+            PreviewConfirmationToken(
+                jti=jti,
+                token_version=2,
+                source_slug=source_slug,
+                dataset_key=dataset_key,
+                dataset_type=dataset_type or "",
+                sha256_checksum=sha256_checksum,
+                issued_by_user_id=user_id,
+                status="issued",
+                issued_at=now_dt,
+                expires_at=exp_dt,
+            )
+        )
+        db.commit()
     return f"{raw_b64}.{sig}"
 
 
@@ -143,17 +195,20 @@ def verify_and_consume_preview_token(
     sha256_checksum: str,
     user_id: Optional[int] = None,
     consume: bool = True,
+    db: Optional[Session] = None,
 ) -> tuple[bool, Optional[str], Optional[str]]:
     """
-    Verifies HMAC signature, expiry, user/session binding, parameter binding, and single-use jti replay.
+    Verifies HMAC signature (with configured secret), expiry, user/dataset binding, and durable DB single-use JTI claim.
+    Raises PreviewSigningConfigurationError if signing secret configuration is invalid (fail closed).
     Returns (is_valid, error_message, jti).
     """
+    signing_key = _resolve_preview_signing_key()
     if not token or "." not in str(token):
         return False, "Missing or malformed preview confirmation token.", None
     raw_b64, _, sig = str(token).strip().partition(".")
     if not raw_b64 or not sig:
         return False, "Malformed preview confirmation token.", None
-    expected_sig = hmac.new(_preview_signing_key(), raw_b64.encode("ascii"), hashlib.sha256).hexdigest()
+    expected_sig = hmac.new(signing_key, raw_b64.encode("ascii"), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(sig, expected_sig):
         return False, "Invalid preview confirmation token signature.", None
     try:
@@ -162,7 +217,8 @@ def verify_and_consume_preview_token(
     except Exception:
         return False, "Corrupted preview confirmation token payload.", None
 
-    now_ts = int(_utcnow().timestamp())
+    now_dt = _utcnow()
+    now_ts = int(now_dt.timestamp())
     if int(payload.get("exp", 0)) < now_ts:
         return False, "Preview confirmation token has expired; run preview again.", None
     if (
@@ -183,13 +239,69 @@ def verify_and_consume_preview_token(
         return False, "Preview token missing replay identifier.", None
 
     if consume:
-        with _CONSUMED_PREVIEW_LOCK:
-            expired_keys = [k for k, exp_t in _CONSUMED_PREVIEW_JTIS.items() if exp_t < now_ts]
-            for ek in expired_keys:
-                _CONSUMED_PREVIEW_JTIS.pop(ek, None)
-            if jti in _CONSUMED_PREVIEW_JTIS:
-                return False, "Preview confirmation token has already been used (replay rejected); run a fresh preview.", None
-            _CONSUMED_PREVIEW_JTIS[jti] = int(payload.get("exp", now_ts + 3600))
+        if db is None:
+            raise ValueError("Database session is required for durable preview confirmation token replay protection.")
+        exp_dt = datetime.fromtimestamp(int(payload.get("exp", now_ts)), tz=timezone.utc)
+        iat_dt = datetime.fromtimestamp(int(payload.get("iat", now_ts)), tz=timezone.utc)
+
+        res = db.execute(
+            update(PreviewConfirmationToken)
+            .where(
+                PreviewConfirmationToken.jti == jti,
+                PreviewConfirmationToken.status == "issued",
+                PreviewConfirmationToken.expires_at >= now_dt,
+                PreviewConfirmationToken.source_slug == source_slug,
+                PreviewConfirmationToken.dataset_key == dataset_key,
+                PreviewConfirmationToken.dataset_type == (dataset_type or ""),
+                PreviewConfirmationToken.sha256_checksum == sha256_checksum,
+                or_(
+                    PreviewConfirmationToken.issued_by_user_id.is_(None),
+                    PreviewConfirmationToken.issued_by_user_id == user_id,
+                ),
+            )
+            .values(
+                status="consumed",
+                consumed_at=now_dt,
+                consumed_by_user_id=user_id,
+            )
+        )
+        db.commit()
+        if res.rowcount != 1:
+            existing = db.query(PreviewConfirmationToken).filter(PreviewConfirmationToken.jti == jti).first()
+            if existing is not None:
+                if existing.status == "failed":
+                    return False, "Preview confirmation token cannot be reused after a failed import; run a fresh preview to retry.", jti
+                if existing.status == "consumed":
+                    return False, "Preview confirmation token has already been used (replay rejected); run a fresh preview.", jti
+                ex_exp = existing.expires_at if existing.expires_at.tzinfo else existing.expires_at.replace(tzinfo=timezone.utc)
+                if ex_exp < now_dt or existing.status == "expired":
+                    return False, "Preview confirmation token has expired; run preview again.", jti
+                if existing.issued_by_user_id is not None and existing.issued_by_user_id != user_id:
+                    return False, "Preview confirmation token is bound to a different user session.", jti
+                return False, "Preview confirmation token parameters do not match persisted authorization ticket.", jti
+
+            # Token was cryptographically signed without a pre-inserted preview row -> claim atomically via UNIQUE(jti)
+            try:
+                db.add(
+                    PreviewConfirmationToken(
+                        jti=jti,
+                        token_version=int(payload.get("v") or 2),
+                        source_slug=source_slug,
+                        dataset_key=dataset_key,
+                        dataset_type=dataset_type or "",
+                        sha256_checksum=sha256_checksum,
+                        issued_by_user_id=tok_uid,
+                        consumed_by_user_id=user_id,
+                        status="consumed",
+                        issued_at=iat_dt,
+                        expires_at=exp_dt,
+                        consumed_at=now_dt,
+                    )
+                )
+                db.commit()
+            except IntegrityError:
+                db.rollback()
+                return False, "Preview confirmation token has already been used (concurrent replay rejected); run a fresh preview.", jti
     return True, None, jti
 
 
@@ -348,26 +460,34 @@ def preview_manual_dataset_import(
 
     effective_type = bf.get("dataset_type") or dataset_type
     is_failed = bf.get("status") == "quarantined"
-    preview_token = (
-        None
-        if is_failed
-        else _compute_preview_token(
+    if is_failed:
+        preview_token = None
+        outcome_status = "schema_validation_failed"
+        requires_confirmation = False
+        err_out = bf.get("error")
+    else:
+        preview_token = _compute_preview_token(
             source_slug,
             dataset_key,
             effective_type,
             sha,
             user_id=user_id,
             ttl_seconds=preview_ttl_seconds,
+            db=db,
         )
-    )
+        outcome_status = "preview_ready"
+        requires_confirmation = True
+        err_out = bf.get("error")
     return {
-        "outcome_status": "schema_validation_failed" if is_failed else "preview_ready",
+        "outcome_status": outcome_status,
         "source_slug": source_slug,
         "dataset_key": dataset_key,
         "dataset_type": effective_type,
         "publisher": ds_row.publisher,
         "license_name": ds_row.license_name,
         "license_status": ds_row.license_status,
+        "authorization_review_status": auth_state["authorization_review_status"],
+        "approved_by_email": auth_state["approved_by_email"],
         "allow_storage": auth_state["allow_storage"],
         "allow_commercial_use": auth_state["allow_commercial_use"],
         "file_path": safe_path.as_posix(),
@@ -381,9 +501,9 @@ def preview_manual_dataset_import(
         "estimated_quarantined": bf.get("quarantined", 0),
         "estimated_conflicting": bf.get("conflicting", 0),
         "sample_issues": sample_issues,
-        "requires_confirmation": not is_failed,
+        "requires_confirmation": requires_confirmation,
         "preview_token": preview_token,
-        "error": bf.get("error"),
+        "error": err_out,
     }
 
 
@@ -517,6 +637,7 @@ def execute_manual_official_import(
             sha256_checksum=sha,
             user_id=user_id,
             consume=True,
+            db=db,
         )
         if not tok_ok:
             return {
@@ -601,6 +722,11 @@ def execute_manual_official_import(
     except Exception as exc:
         db.rollback()
         err_msg = redact_secrets(str(exc))
+        if consumed_jti:
+            tok_row = db.query(PreviewConfirmationToken).filter(PreviewConfirmationToken.jti == consumed_jti).first()
+            if tok_row is not None:
+                tok_row.status = "failed"
+                tok_row.failure_reason = err_msg[:500]
         db.add(
             AcquisitionAttempt(
                 dataset_id=ds_row.id,
@@ -637,6 +763,15 @@ def execute_manual_official_import(
         out_status = "success"
     else:
         out_status = "success"
+
+    if consumed_jti:
+        tok_row = db.query(PreviewConfirmationToken).filter(PreviewConfirmationToken.jti == consumed_jti).first()
+        if tok_row is not None:
+            tok_row.ingestion_run_id = bf.get("run_id")
+            if out_status == "schema_validation_failed":
+                tok_row.status = "failed"
+                tok_row.failure_reason = (bf.get("error") or out_status)[:500]
+            db.commit()
 
     return {
         "outcome_status": out_status,

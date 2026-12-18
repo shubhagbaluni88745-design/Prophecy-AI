@@ -176,6 +176,8 @@ interface OfficialDatasetItem {
   license_status: string;
   approved_for_ingestion: boolean;
   is_ingestion_permitted?: boolean;
+  authorization_review_status?: string;
+  approved_by_email?: string | null;
   allow_storage?: boolean;
   allow_commercial_use?: boolean;
   license_expires_at?: string | null;
@@ -996,6 +998,8 @@ export const DataReliabilityModule: React.FC<{ user: AuthUser | null }> = ({ use
                 />
                 <span className="text-slate-400">
                   Category: <span className="text-slate-200">{selectedDatasetMeta.data_category}</span> •{" "}
+                  Review: <span className="text-slate-200">{selectedDatasetMeta.authorization_review_status || "unreviewed"}</span>
+                  {selectedDatasetMeta.approved_by_email ? ` (${selectedDatasetMeta.approved_by_email})` : ""} •{" "}
                   Storage: <span className="text-slate-200">{selectedDatasetMeta.allow_storage ? "permitted" : "restricted"}</span> •{" "}
                   Commercial: <span className="text-slate-200">{selectedDatasetMeta.allow_commercial_use ? "permitted" : "non-commercial"}</span>
                 </span>

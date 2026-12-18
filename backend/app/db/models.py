@@ -925,6 +925,14 @@ class OfficialDataset(Base):
     permitted_use: Mapped[str] = mapped_column(Text, default="", server_default="")
     attribution_text: Mapped[str] = mapped_column(String(300), default="", server_default="")
     approved_for_ingestion: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", index=True)
+    authorization_review_status: Mapped[str] = mapped_column(String(32), default="unreviewed", server_default="unreviewed", index=True)
+    approved_by_user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    approved_by_email: Mapped[Optional[str]] = mapped_column(String(180), nullable=True)
+    approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    allow_storage: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    allow_commercial_use: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    license_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    licensing_evidence_summary: Mapped[str] = mapped_column(Text, default="", server_default="")
     acquisition_status: Mapped[str] = mapped_column(String(40), default="discovered", server_default="discovered", index=True)
     publication_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     last_retrieved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -943,6 +951,51 @@ class OfficialDataset(Base):
         back_populates="dataset",
         cascade="all, delete-orphan",
     )
+    authorization_reviews: Mapped[List["DatasetAuthorizationReview"]] = relationship(
+        back_populates="dataset",
+        cascade="all, delete-orphan",
+    )
+
+
+class DatasetAuthorizationReview(Base):
+    """Immutable audit log of explicit administrator authorization/rejection/revocation decisions."""
+    __tablename__ = "dataset_authorization_reviews"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    dataset_id: Mapped[int] = mapped_column(ForeignKey("official_datasets.id", ondelete="CASCADE"), nullable=False, index=True)
+    reviewer_user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    reviewer_email: Mapped[str] = mapped_column(String(180), nullable=False)
+    decision: Mapped[str] = mapped_column(String(32), nullable=False, index=True)  # approve | reject | revoke | baseline_seed
+    approved_allow_storage: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    approved_allow_commercial_use: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    license_status_at_review: Mapped[str] = mapped_column(String(32), nullable=False)
+    license_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    evidence_reference: Mapped[str] = mapped_column(String(400), nullable=False)
+    review_notes: Mapped[str] = mapped_column(Text, nullable=False)
+    reviewed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+    dataset: Mapped["OfficialDataset"] = relationship(back_populates="authorization_reviews")
+
+
+class PreviewConfirmationToken(Base):
+    """Durable, atomic single-use JTI registry for preview/confirm manual import tokens."""
+    __tablename__ = "preview_confirmation_tokens"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    jti: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    token_version: Mapped[int] = mapped_column(Integer, default=2, server_default="2")
+    source_slug: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    dataset_key: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    dataset_type: Mapped[str] = mapped_column(String(40), nullable=False, default="", server_default="")
+    sha256_checksum: Mapped[str] = mapped_column(String(64), nullable=False)
+    issued_by_user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    consumed_by_user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="issued", server_default="issued", index=True)  # issued | consumed | failed
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    consumed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    ingestion_run_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    failure_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
 
 class AcquisitionAttempt(Base):
