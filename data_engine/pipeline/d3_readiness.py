@@ -506,6 +506,8 @@ def run_controlled_backfill(db: Session, req: BackfillRequest) -> Dict[str, Any]
     rejected = 0
     processed_count = 0
     interrupted = False
+    seen_market_index: Dict[tuple, float] = {}
+    seen_cpi_indicator: Dict[tuple, float] = {}
 
     for idx, rec in enumerate(slice_records):
         if req.simulate_interrupt_after is not None and idx >= req.simulate_interrupt_after:
@@ -574,20 +576,26 @@ def run_controlled_backfill(db: Session, req: BackfillRequest) -> Dict[str, Any]
                 rejected += 1
                 continue
 
-            existing = (
-                db.query(MarketIndex)
-                .filter(
-                    MarketIndex.index_series == rec["index_series"],
-                    MarketIndex.city_id == mapped["city_id"],
-                    MarketIndex.period_date == pdate,
+            idx_key = (rec["index_series"], mapped["city_id"], pdate)
+            incoming_val = float(rec["index_value"])
+            existing_val: Optional[float] = seen_market_index.get(idx_key)
+            if existing_val is None:
+                existing = (
+                    db.query(MarketIndex)
+                    .filter(
+                        MarketIndex.index_series == rec["index_series"],
+                        MarketIndex.city_id == mapped["city_id"],
+                        MarketIndex.period_date == pdate,
+                    )
+                    .first()
                 )
-                .first()
-            )
-            if existing:
-                if abs(float(existing.index_value) - float(rec["index_value"])) > 1e-4:
+                if existing is not None:
+                    existing_val = float(existing.index_value)
+            if existing_val is not None:
+                if abs(existing_val - incoming_val) > 1e-4:
                     reason = (
                         f"Conflicting observation for {rec['index_series']} ({pdate}): "
-                        f"existing={existing.index_value}, incoming={rec['index_value']}"
+                        f"existing={existing_val}, incoming={rec['index_value']}"
                     )
                     _quarantine_backfill_row(
                         db,
@@ -607,6 +615,8 @@ def run_controlled_backfill(db: Session, req: BackfillRequest) -> Dict[str, Any]
                 else:
                     deduplicated += 1
                 continue
+
+            seen_market_index[idx_key] = incoming_val
 
             if not req.dry_run:
                 is_fix = bool(req.is_fixture or rec.get("is_fixture"))
@@ -657,20 +667,26 @@ def run_controlled_backfill(db: Session, req: BackfillRequest) -> Dict[str, Any]
                 rejected += 1
                 continue
 
-            existing_ind = (
-                db.query(EconomicIndicator)
-                .filter(
-                    EconomicIndicator.indicator_code == rec["indicator_code"],
-                    EconomicIndicator.geography == rec["geography"],
-                    EconomicIndicator.period_date == pdate,
+            cpi_key = (rec["indicator_code"], rec["geography"], pdate)
+            incoming_cpi_val = float(rec["value"])
+            existing_cpi_val: Optional[float] = seen_cpi_indicator.get(cpi_key)
+            if existing_cpi_val is None:
+                existing_ind = (
+                    db.query(EconomicIndicator)
+                    .filter(
+                        EconomicIndicator.indicator_code == rec["indicator_code"],
+                        EconomicIndicator.geography == rec["geography"],
+                        EconomicIndicator.period_date == pdate,
+                    )
+                    .first()
                 )
-                .first()
-            )
-            if existing_ind:
-                if abs(float(existing_ind.value) - float(rec["value"])) > 1e-4:
+                if existing_ind is not None:
+                    existing_cpi_val = float(existing_ind.value)
+            if existing_cpi_val is not None:
+                if abs(existing_cpi_val - incoming_cpi_val) > 1e-4:
                     reason = (
                         f"Conflicting CPI value for {rec['indicator_code']} ({pdate}): "
-                        f"existing={existing_ind.value}, incoming={rec['value']}"
+                        f"existing={existing_cpi_val}, incoming={rec['value']}"
                     )
                     _quarantine_backfill_row(
                         db,
@@ -689,6 +705,8 @@ def run_controlled_backfill(db: Session, req: BackfillRequest) -> Dict[str, Any]
                 else:
                     deduplicated += 1
                 continue
+
+            seen_cpi_indicator[cpi_key] = incoming_cpi_val
 
             if not req.dry_run:
                 is_fix = bool(req.is_fixture or rec.get("is_fixture"))
@@ -753,6 +771,15 @@ def run_controlled_backfill(db: Session, req: BackfillRequest) -> Dict[str, Any]
         ds_row.last_retrieved_at = run.completed_at
         ds_row.record_count = int(ds_row.record_count) + accepted
         ds_row.acquisition_status = "approved_for_ingestion"
+        src_row = db.query(DataSource).filter(DataSource.id == ds_row.source_id).first()
+        if src_row:
+            src_row.last_checked_at = run.completed_at
+            src_row.last_success_at = run.completed_at
+            src_row.last_error = None
+            src_row.is_configured = True
+            src_row.connection_status = "connected"
+            if src_row.license_status == "verified":
+                src_row.verification_status = "verified_official"
 
     db.commit()
     return {
@@ -876,10 +903,18 @@ def compute_d3_geographic_and_state_coverage(db: Session) -> Dict[str, Any]:
             blocker = "None"
         elif s_obs > 0:
             cov_class = "synthetic_demo_only"
-            blocker = "Synthetic NCR baseline only; commercial listings/IGRS transactions unconfigured"
+            blocker = (
+                "Synthetic NCR baseline only; commercial listings/IGRS transactions unconfigured"
+                if (c_obj and c_obj.is_pilot)
+                else "Synthetic demo baseline only; commercial listings/IGRS transactions unconfigured"
+            )
         elif v_idx > 0 or v_infra > 0 or total_infra > 0:
             cov_class = "official_reference_only"
-            blocker = "RBI DBIE city HPI HTTP 403 / NHB licence restricted; no verified unit listings"
+            blocker = (
+                "Official city HPI ingested (aggregate index only); NHB licence restricted; no verified unit listings"
+                if v_idx > 0
+                else "RBI DBIE city HPI uningested / NHB licence restricted; no verified unit listings"
+            )
         elif row["rbi_hpi_covered"] or row["nhb_residex_covered"]:
             cov_class = "blocked_by_access"
             blocker = "Covered by RBI 18-city / NHB 50-city target list but portal blocked or licence restricted"

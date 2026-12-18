@@ -606,6 +606,8 @@ def ensure_official_source_and_dataset_registry(db: Session) -> Dict[str, Any]:
 
         record_cnt = int(ddef.get("record_count", row.record_count if row else 0))
         covered_cnt = int(ddef.get("covered_geo_count", row.covered_geo_count if row else 0))
+        dyn_temporal = ddef["temporal_coverage"]
+        dyn_limitations = ddef["known_limitations"]
         if ddef["dataset_key"] == "rbi_dbie_hpi_18_cities":
             city_rbi_cnt = (
                 db.query(func.count(MarketIndex.id))
@@ -620,6 +622,33 @@ def ensure_official_source_and_dataset_registry(db: Session) -> Dict[str, Any]:
                 .scalar()
                 or 0
             )
+            if city_rbi_cnt > 0:
+                min_p, max_p, latest_ts = (
+                    db.query(
+                        func.min(MarketIndex.period_date),
+                        func.max(MarketIndex.period_date),
+                        func.max(MarketIndex.collection_timestamp),
+                    )
+                    .filter(
+                        MarketIndex.is_synthetic.is_(False),
+                        MarketIndex.city_id.isnot(None),
+                        MarketIndex.index_series.like("RBI_%"),
+                    )
+                    .first()
+                )
+                if min_p and max_p:
+                    dyn_temporal = f"{min_p.isoformat()} to {max_p.isoformat()} (FY 2008-09, 2010-11 & 2022-23 base series)"
+                dyn_limitations = (
+                    f"{covered_cnt} of 18 RBI HPI cities ingested ({city_rbi_cnt} city rows + All-India series); "
+                    "18 Gautam Buddha Nagar district rows quarantined (unsplit); aggregate index only."
+                )
+                ds.connection_status = "connected"
+                ds.is_configured = True
+                ds.last_error = None
+                if ds.license_status == "verified":
+                    ds.verification_status = "verified_official"
+                ds.last_success_at = ds.last_success_at or latest_ts or now
+                ds.last_checked_at = now
         elif ddef["dataset_key"] == "mospi_cpi_housing_urban_combined":
             cpi_cnt = (
                 db.query(func.count(EconomicIndicator.id))
@@ -634,6 +663,32 @@ def ensure_official_source_and_dataset_registry(db: Session) -> Dict[str, Any]:
                 .scalar()
                 or 0
             )
+            if cpi_cnt > 0:
+                min_c, max_c, latest_c_ts = (
+                    db.query(
+                        func.min(EconomicIndicator.period_date),
+                        func.max(EconomicIndicator.period_date),
+                        func.max(EconomicIndicator.collection_timestamp),
+                    )
+                    .filter(
+                        EconomicIndicator.is_synthetic.is_(False),
+                        EconomicIndicator.indicator_code.like("MOSPI_CPI_%"),
+                    )
+                    .first()
+                )
+                if min_c and max_c:
+                    dyn_temporal = f"{min_c.isoformat()} to {max_c.isoformat()} (Base 2012=100; {covered_cnt} geographies; Urban)"
+                dyn_limitations = (
+                    f"{cpi_cnt} verified state/UT/All-India CPI Housing rows ingested across {covered_cnt} geographies; "
+                    "Combined-sector state null rows & Jan-May 2013 overlapping back-series revisions quarantined."
+                )
+                ds.connection_status = "connected"
+                ds.is_configured = True
+                ds.last_error = None
+                if ds.license_status == "verified":
+                    ds.verification_status = "verified_official"
+                ds.last_success_at = ds.last_success_at or latest_c_ts or now
+                ds.last_checked_at = now
 
         if row and row.acquisition_status in {"validation_passed", "approved_for_ingestion", "quarantined"} and not (local_path and local_path.exists()):
             # Preserve prior pipeline outcome when raw files already passed/quarantined
@@ -651,7 +706,7 @@ def ensure_official_source_and_dataset_registry(db: Session) -> Dict[str, Any]:
                 resource_identifier=ddef.get("resource_identifier"),
                 data_category=ddef["data_category"],
                 geographic_resolution=ddef["geographic_resolution"],
-                temporal_coverage=ddef["temporal_coverage"],
+                temporal_coverage=dyn_temporal,
                 update_frequency=ddef["update_frequency"],
                 access_method=ddef["access_method"],
                 available_formats_json=ddef["available_formats"],
@@ -669,7 +724,7 @@ def ensure_official_source_and_dataset_registry(db: Session) -> Dict[str, Any]:
                 file_size_bytes=file_bytes,
                 record_count=record_cnt,
                 covered_geo_count=covered_cnt,
-                known_limitations=ddef["known_limitations"],
+                known_limitations=dyn_limitations,
                 metadata_json={"raw_files_detected": len(raw_files)},
             )
             db.add(row)
@@ -683,7 +738,7 @@ def ensure_official_source_and_dataset_registry(db: Session) -> Dict[str, Any]:
             row.resource_identifier = ddef.get("resource_identifier")
             row.data_category = ddef["data_category"]
             row.geographic_resolution = ddef["geographic_resolution"]
-            row.temporal_coverage = ddef["temporal_coverage"]
+            row.temporal_coverage = dyn_temporal
             row.update_frequency = ddef["update_frequency"]
             row.access_method = ddef["access_method"]
             row.available_formats_json = ddef["available_formats"]
@@ -704,7 +759,7 @@ def ensure_official_source_and_dataset_registry(db: Session) -> Dict[str, Any]:
                 row.last_verified_at = row.last_verified_at or now
             row.record_count = record_cnt
             row.covered_geo_count = covered_cnt
-            row.known_limitations = ddef["known_limitations"]
+            row.known_limitations = dyn_limitations
             row.metadata_json = {**(row.metadata_json or {}), "raw_files_detected": len(raw_files)}
             datasets_updated += 1
 

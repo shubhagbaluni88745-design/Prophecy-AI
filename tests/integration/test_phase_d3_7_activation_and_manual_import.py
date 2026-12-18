@@ -308,3 +308,25 @@ def test_d3_8_rbi_webi_multisection_xlsx_and_mospi_api_json_parsers(tmp_path: Pa
     assert parsed_mospi[0]["unit"] == "index_2012_100"
     assert parsed_mospi[1]["value"] is None
     assert parse_rbi_hpi_rows([{"quarter": "Q2.2026-27(P)**", "city": "Jaipur", "index_value": "152.92", "is_fixture": "true"}], source_ref="test_rbi")[0]["period_date"] == date(2026, 9, 1)
+
+    # Intra-batch conflicting MoSPI series (e.g. Jan-2013 back-series vs 2012-series) must quarantine conflict cleanly
+    mospi_conflict_json = tmp_path / "mospi_intrabatch_conflict.json"
+    mospi_conflict_json.write_text(
+        json.dumps(
+            {
+                "data": [
+                    {"baseyear": "2012", "year": 2013, "month_code": 1, "month": "January", "state": "Karnataka", "sector": "Urban", "index": "106.0"},
+                    {"baseyear": "2012", "year": 2013, "month_code": 1, "month": "January", "state": "Karnataka", "sector": "Urban", "index": "100.3"},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    with SessionLocal() as db:
+        conflict_res = execute_manual_official_import(
+            db, source_slug="mospi", dataset_key="mospi_cpi_housing_urban_combined", file_path=mospi_conflict_json, dry_run=True, is_fixture=True
+        )
+        assert conflict_res["outcome_status"] == "partial_success"
+        assert conflict_res["records_accepted"] == 1
+        assert conflict_res["records_conflicting"] == 1
+        assert conflict_res["records_quarantined"] == 1

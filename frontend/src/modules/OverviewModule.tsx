@@ -397,16 +397,22 @@ export const OverviewModule: React.FC<{
         <div className="bg-navy-900 border border-slate-800/90 rounded-lg p-4 flex flex-col">
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-sm font-semibold text-slate-100">City Reference Indices</h2>
-            <OriginBadge origin="synthetic_demo" isSynthetic />
+            <OriginBadge
+              origin={data.city_indices[0]?.data_origin || "synthetic_demo"}
+              isSynthetic={data.city_indices.length === 0 ? true : data.city_indices.every((i) => i.is_synthetic)}
+            />
           </div>
           <div className="space-y-2.5 flex-1 overflow-auto">
             {data.city_indices.map((idx) => (
-              <div key={idx.series} className="p-2.5 rounded bg-navy-950/80 border border-slate-800/80 flex items-center justify-between">
-                <div>
-                  <div className="text-sm font-medium text-slate-100">{idx.city}</div>
+              <div key={idx.series} className="p-2.5 rounded bg-navy-950/80 border border-slate-800/80 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-sm font-medium text-slate-100">{idx.city}</span>
+                    <OriginBadge origin={idx.data_origin} isSynthetic={idx.is_synthetic} />
+                  </div>
                   <div className="text-[11px] text-slate-400">{idx.period_date} • {idx.base_period}</div>
                 </div>
-                <div className="text-right">
+                <div className="text-right shrink-0">
                   <div className="text-sm font-mono font-semibold text-teal-300 tabular-nums">{idx.index_value.toFixed(1)}</div>
                   {idx.yoy_change_pct !== null && (
                     <div className="text-[11px] text-emerald-400 tabular-nums">+{idx.yoy_change_pct}% YoY</div>

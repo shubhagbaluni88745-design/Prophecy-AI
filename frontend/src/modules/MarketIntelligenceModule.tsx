@@ -28,6 +28,15 @@ interface TrendsResponse {
     data_origin: string;
     is_synthetic: boolean;
   }>;
+  market_indices?: Array<{
+    index_name: string;
+    series: string;
+    period_date: string;
+    index_value: number;
+    yoy_change_pct: number | null;
+    is_synthetic: boolean;
+    data_origin: string;
+  }>;
   sources: Array<{
     name: string;
     slug: string;
@@ -291,6 +300,49 @@ export const MarketIntelligenceModule: React.FC<{
           </ResponsiveContainer>
         </div>
       </div>
+
+      {trends?.market_indices && trends.market_indices.length > 0 && (
+        <div className="bg-navy-900 border border-slate-800 rounded-lg p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-100">
+                City Reference Market Indices (RBI DBIE HPI / Reference Index Points)
+              </h2>
+              <p className="text-[11px] text-slate-400">
+                Aggregate city index points only — kept separate from unit ₹/sqft asking prices and registered deed transactions ({trends.market_indices.length} observations)
+              </p>
+            </div>
+            <OriginBadge
+              origin={trends.market_indices.find((m) => !m.is_synthetic)?.data_origin || trends.market_indices[0].data_origin}
+              isSynthetic={trends.market_indices.every((m) => m.is_synthetic)}
+            />
+          </div>
+          <div className="overflow-x-auto max-h-56 overflow-y-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="text-slate-400 border-b border-slate-800 sticky top-0 bg-navy-900">
+                <tr>
+                  <th className="py-1.5 pr-3">Index Series</th>
+                  <th className="py-1.5 pr-3">Period</th>
+                  <th className="py-1.5 pr-3 text-right">Index Value</th>
+                  <th className="py-1.5 pr-3 text-right">YoY %</th>
+                  <th className="py-1.5">Origin</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {[...trends.market_indices].slice(-12).reverse().map((m, idx) => (
+                  <tr key={`${m.series}-${m.period_date}-${idx}`}>
+                    <td className="py-1.5 pr-3 text-slate-200">{m.index_name} <span className="text-[11px] font-mono text-slate-500">({m.series})</span></td>
+                    <td className="py-1.5 pr-3 font-mono text-slate-300">{m.period_date}</td>
+                    <td className="py-1.5 pr-3 text-right font-mono text-teal-300">{m.index_value.toFixed(2)}</td>
+                    <td className="py-1.5 pr-3 text-right font-mono text-slate-300">{m.yoy_change_pct != null ? `${m.yoy_change_pct.toFixed(2)}%` : "—"}</td>
+                    <td className="py-1.5"><OriginBadge origin={m.data_origin} isSynthetic={m.is_synthetic} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {comparison && comparison.comparisons.length > 0 && (
         <div className="bg-navy-900 border border-slate-800 rounded-lg p-4">

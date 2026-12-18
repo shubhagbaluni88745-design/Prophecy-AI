@@ -222,11 +222,11 @@ def get_market_overview(db: Session = Depends(get_db)):
     active_alerts = db.query(func.count(Alert.id)).filter(Alert.is_active.is_(True)).scalar() or 0
     unread_notifications = db.query(func.count(Notification.id)).filter(Notification.is_read.is_(False)).scalar() or 0
 
-    # Latest national economic indicators
+    # Latest national economic indicators (official non-synthetic first, then synthetic reference)
     econ_rows = (
         db.query(EconomicIndicator)
-        .order_by(desc(EconomicIndicator.period_date))
-        .limit(6)
+        .order_by(EconomicIndicator.is_synthetic.asc(), desc(EconomicIndicator.period_date))
+        .limit(100)
         .all()
     )
     national_indicators = []
@@ -245,13 +245,15 @@ def get_market_overview(db: Session = Depends(get_db)):
                     "data_origin": e.data_origin,
                 }
             )
+            if len(national_indicators) >= 6:
+                break
 
-    # Latest city-level indices
+    # Latest city-level indices (official RBI HPI non-synthetic first, then synthetic reference)
     idx_rows = (
         db.query(MarketIndex, City)
         .outerjoin(City, MarketIndex.city_id == City.id)
-        .order_by(desc(MarketIndex.period_date))
-        .limit(20)
+        .order_by(MarketIndex.is_synthetic.asc(), desc(MarketIndex.period_date))
+        .limit(150)
         .all()
     )
     city_indices = []
@@ -272,6 +274,8 @@ def get_market_overview(db: Session = Depends(get_db)):
                     "data_origin": idx.data_origin,
                 }
             )
+            if len(city_indices) >= 18:
+                break
 
     # Recent market observations (asking vs registered separately)
     recent_obs_rows = (
