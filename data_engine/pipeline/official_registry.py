@@ -1138,7 +1138,9 @@ def compute_geographic_coverage_matrix(db: Session) -> Dict[str, Any]:
             "cities_with_official_city_index_values": sum(1 for r in city_rows if r["official_city_index_rows"] > 0),
             "cities_with_official_infra": sum(1 for r in city_rows if r["official_infra_projects"] > 0),
             "cities_with_verified_property_or_rental_data": sum(
-                1 for r in city_rows if r["verified_listings"] + r["verified_transactions"] + r["verified_rentals"] > 0
+                1
+                for r in city_rows
+                if r["verified_listings"] + r["verified_transactions"] + r["verified_market_observations"] + r["verified_rentals"] > 0
             ),
             "cities_synthetic_demo_only": sum(1 for r in city_rows if r["coverage_classification"] == "synthetic_demo_only"),
             "cities_geographic_only": sum(1 for r in city_rows if r["coverage_classification"] == "geographic_only"),
@@ -1149,4 +1151,104 @@ def compute_geographic_coverage_matrix(db: Session) -> Dict[str, Any]:
             },
         },
         "cities": city_rows,
+    }
+
+
+def register_authorized_dataset(
+    db: Session,
+    *,
+    source_slug: str,
+    dataset_key: str,
+    title: str,
+    publisher: str,
+    data_category: str,
+    geographic_resolution: str,
+    license_name: str,
+    permitted_use: str,
+    attribution_text: str,
+    dataset_url: str = "https://partner-feed.authorized.local",
+    license_status: str = "verified",
+    approved_for_ingestion: bool = True,
+) -> Dict[str, Any]:
+    """
+    Admin workflow to register or authorize a verified external/partner dataset under an existing DataSource.
+    Enforces non-empty licensing & attribution documentation and blocks restricted/unverified licences from auto-approval.
+    """
+    ensure_official_source_and_dataset_registry(db)
+    src = db.query(DataSource).filter(DataSource.slug == source_slug).first()
+    if not src:
+        raise ValueError(f"Unknown registered DataSource slug '{source_slug}'.")
+
+    allowed_cats = {
+        "asking_listings",
+        "registered_transactions",
+        "market_observations",
+        "rental_observations",
+        "official_price_index",
+        "cpi_housing_macro",
+    }
+    if data_category not in allowed_cats:
+        raise ValueError(f"Unsupported data_category '{data_category}'. Allowed: {sorted(allowed_cats)}")
+    if not license_name.strip() or not permitted_use.strip() or not attribution_text.strip():
+        raise ValueError("Documented license_name, permitted_use, and attribution_text are strictly required.")
+    if license_status in {"restricted", "unverified"} and approved_for_ingestion:
+        raise ValueError(
+            f"Cannot mark dataset approved_for_ingestion=True while license_status='{license_status}'."
+        )
+
+    existing = db.query(OfficialDataset).filter(OfficialDataset.dataset_key == dataset_key).first()
+    now = _utcnow()
+    if existing:
+        existing.source_id = src.id
+        existing.title = title[:220]
+        existing.publisher = publisher[:180]
+        existing.data_category = data_category
+        existing.geographic_resolution = geographic_resolution[:32]
+        existing.dataset_url = dataset_url[:500]
+        existing.license_name = license_name[:160]
+        existing.license_status = license_status
+        existing.permitted_use = permitted_use
+        existing.attribution_text = attribution_text[:300]
+        existing.approved_for_ingestion = bool(approved_for_ingestion and license_status == "verified")
+        existing.acquisition_status = "approved_for_ingestion" if existing.approved_for_ingestion else "access_restricted"
+        existing.last_verified_at = now if license_status == "verified" else existing.last_verified_at
+        row = existing
+        action = "updated"
+    else:
+        perm = bool(approved_for_ingestion and license_status == "verified")
+        row = OfficialDataset(
+            dataset_key=dataset_key[:100],
+            source_id=src.id,
+            title=title[:220],
+            publisher=publisher[:180],
+            source_classification=src.source_classification or "third_party",
+            dataset_url=dataset_url[:500],
+            data_category=data_category,
+            geographic_resolution=geographic_resolution[:32],
+            temporal_coverage="Authorized import ready",
+            update_frequency="on_demand",
+            access_method="manual_authorized_import",
+            available_formats_json=["CSV", "JSON", "XLSX"],
+            license_name=license_name[:160],
+            license_status=license_status,
+            permitted_use=permitted_use,
+            attribution_text=attribution_text[:300],
+            approved_for_ingestion=perm,
+            acquisition_status="approved_for_ingestion" if perm else "access_restricted",
+            last_verified_at=now if license_status == "verified" else None,
+            known_limitations="Ingested only via validated, provenance-enforced import.",
+        )
+        db.add(row)
+        action = "created"
+
+    db.commit()
+    db.refresh(row)
+    return {
+        "action": action,
+        "dataset_key": row.dataset_key,
+        "source_slug": src.slug,
+        "data_category": row.data_category,
+        "license_status": row.license_status,
+        "approved_for_ingestion": bool(row.approved_for_ingestion),
+        "acquisition_status": row.acquisition_status,
     }

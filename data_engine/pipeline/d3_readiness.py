@@ -43,11 +43,16 @@ from backend.app.db.models import (
 )
 from data_engine.connectors.bulk_parsers import (
     file_sha256,
+    parse_market_observation_rows,
     parse_mospi_cpi_rows,
     parse_nhb_residex_rows,
+    parse_property_listing_rows,
     parse_rbi_hpi_rows,
+    parse_rental_observation_rows,
+    parse_transaction_rows,
     read_tabular_file,
 )
+from data_engine.pipeline.deduplicator import detect_duplicate_listings
 from data_engine.pipeline.normalizer import resolve_city_mapping
 from data_engine.pipeline.official_registry import (
     compute_geographic_coverage_matrix,
@@ -59,7 +64,12 @@ from data_engine.pipeline.validator import (
     validate_cpi_indicator,
     validate_dataset_licence_gate,
     validate_index_observation,
+    validate_listing_record,
+    validate_market_observation_record,
+    validate_provenance_and_licensing,
+    validate_rental_observation,
     validate_schema_drift,
+    validate_transaction_record,
 )
 
 
@@ -211,6 +221,542 @@ class BackfillRequest:
     local_file_path: Optional[Path] = None
     dry_run: bool = False
     is_fixture: bool = False
+    dataset_type: Optional[str] = None
+    commit: bool = True
+
+
+PROPERTY_SCHEMA_REQUIREMENTS: Dict[str, List[set[str]]] = {
+    "property_listing": [
+        {"city", "city_name"},
+        {"locality", "locality_name", "micro_market"},
+        {"asking_price_inr", "asking_price", "price_inr", "price"},
+        {"built_up_area_sqft", "built_up_area", "super_area", "area_sqft", "area"},
+    ],
+    "transaction": [
+        {"city", "city_name"},
+        {"locality", "locality_name", "village", "sub_registrar_zone"},
+        {"registered_price_inr", "consideration_inr", "sale_price_inr", "price_inr", "price"},
+        {"built_up_area_sqft", "built_up_area", "area_sqft", "area"},
+    ],
+    "market_observation": [
+        {"city", "city_name"},
+        {"locality", "locality_name"},
+        {"median_price_sqft_inr", "median_psf", "price_per_sqft_inr"},
+        {"period_date", "observation_date", "month", "date"},
+    ],
+    "rental_observation": [
+        {"city", "city_name"},
+        {"monthly_rent_inr", "monthly_rent", "rent_inr", "rent_per_sqft_inr", "rent_psf", "rent_per_sqft"},
+        {"period_date", "observation_date", "month", "date"},
+    ],
+}
+
+
+def _resolve_property_geography(
+    rec: Dict[str, Any],
+    cities_map: Dict[str, int],
+    city_objs: Dict[int, City],
+    localities_by_city: Dict[int, Dict[str, int]],
+    *,
+    require_locality: bool = True,
+) -> Dict[str, Any]:
+    raw_city = rec.get("raw_city")
+    mapped = resolve_city_mapping(raw_city, cities_map)
+    if not mapped["matched"] or mapped.get("is_national") or not mapped.get("city_id"):
+        return {
+            "ok": False,
+            "check": "invalid_geographic_mapping",
+            "reason": f"Unmapped or invalid city '{raw_city}' for property-level record.",
+            "city_id": None,
+            "locality_id": None,
+        }
+
+    cid = int(mapped["city_id"])
+    city_obj = city_objs.get(cid)
+    raw_district = str(rec.get("district_name") or "").strip()
+    if raw_district and city_obj and city_obj.district_name:
+        exp = city_obj.district_name.strip().lower()
+        got = raw_district.lower()
+        if got not in exp and exp not in got:
+            return {
+                "ok": False,
+                "check": "invalid_district_mapping",
+                "reason": (
+                    f"District '{raw_district}' does not match registered district "
+                    f"'{city_obj.district_name}' for {city_obj.name}."
+                ),
+                "city_id": cid,
+                "locality_id": None,
+            }
+
+    raw_loc = str(rec.get("raw_locality") or "").strip()
+    loc_id: Optional[int] = None
+    if raw_loc:
+        city_locs = localities_by_city.get(cid, {})
+        loc_id = city_locs.get(raw_loc.lower())
+        if loc_id is None:
+            return {
+                "ok": False,
+                "check": "invalid_locality_mapping",
+                "reason": f"Locality '{raw_loc}' is not registered under city '{mapped['canonical_name']}'.",
+                "city_id": cid,
+                "locality_id": None,
+            }
+    elif require_locality:
+        return {
+            "ok": False,
+            "check": "invalid_locality_mapping",
+            "reason": f"Missing required locality name for city '{mapped['canonical_name']}'.",
+            "city_id": cid,
+            "locality_id": None,
+        }
+
+    return {"ok": True, "city_id": cid, "locality_id": loc_id, "city_name": mapped["canonical_name"]}
+
+
+def _near_dup_match_in_db(db: Session, rec: Dict[str, Any], loc_id: int) -> bool:
+    existing_rows = (
+        db.query(PropertyListing)
+        .filter(
+            PropertyListing.locality_id == loc_id,
+            PropertyListing.bedrooms == rec.get("bedrooms"),
+            PropertyListing.is_duplicate.is_(False),
+        )
+        .all()
+    )
+    probe = {
+        "locality_id": loc_id,
+        "bedrooms": rec.get("bedrooms"),
+        "built_up_area_sqft": rec.get("built_up_area_sqft"),
+        "asking_price_inr": rec.get("asking_price_inr"),
+        "event_timestamp": rec.get("event_timestamp"),
+        "record_hash": rec.get("record_hash"),
+    }
+    pool = [
+        {
+            "locality_id": r.locality_id,
+            "bedrooms": r.bedrooms,
+            "built_up_area_sqft": r.built_up_area_sqft,
+            "asking_price_inr": r.asking_price_inr,
+            "event_timestamp": r.event_timestamp,
+            "record_hash": r.record_hash,
+        }
+        for r in existing_rows
+    ]
+    _, base_dups = detect_duplicate_listings(pool)
+    _, with_probe_dups = detect_duplicate_listings(pool + [probe])
+    return len(with_probe_dups) > len(base_dups)
+
+
+def _process_property_level_row(
+    db: Session,
+    *,
+    mode: str,
+    rec: Dict[str, Any],
+    req: BackfillRequest,
+    run_id: int,
+    ds_row: OfficialDataset,
+    src_ref: str,
+    cities_map: Dict[str, int],
+    city_objs: Dict[int, City],
+    known_city_ids: set[int],
+    localities_by_city: Dict[int, Dict[str, int]],
+    known_locality_ids: set[int],
+    state: Dict[str, Any],
+) -> str:
+    """
+    Validates, deduplicates, quarantines, and stages one unit/locality property-level row.
+    Returns one of: 'accepted', 'quarantined', 'conflicting', 'deduplicated', 'skipped'.
+    """
+    is_fix = bool(req.is_fixture or rec.get("is_fixture"))
+    date_keys = (
+        ("event_timestamp",)
+        if mode == "property_listing"
+        else (("registration_date",) if mode == "transaction" else ("period_date",))
+    )
+    prov_outcome = validate_provenance_and_licensing(
+        rec, is_fixture=is_fix, observation_date_keys=date_keys
+    )
+    if not prov_outcome.is_valid:
+        reason = "; ".join(i.details for i in prov_outcome.issues)
+        _quarantine_backfill_row(
+            db, run_id=run_id, dataset_id=ds_row.id, source_id=ds_row.source_id,
+            entity_type=mode, reason=reason, issues=prov_outcome.issues,
+            raw_payload=rec.get("raw_payload") or rec,
+            source_record_id=rec.get("source_record_id") or f"row_{rec.get('row_num')}",
+        )
+        return "quarantined"
+
+    if mode in {"property_listing", "transaction"} and not str(rec.get("source_record_id") or "").strip():
+        reason = f"Missing original source_record_id for {mode} record."
+        _quarantine_backfill_row(
+            db, run_id=run_id, dataset_id=ds_row.id, source_id=ds_row.source_id,
+            entity_type=mode, reason=reason,
+            issues=[ValidationIssue("missing_provenance", "high", reason)],
+            raw_payload=rec.get("raw_payload") or rec,
+            source_record_id=f"row_{rec.get('row_num')}",
+        )
+        return "quarantined"
+
+    geo_res = _resolve_property_geography(
+        rec, cities_map, city_objs, localities_by_city, require_locality=(mode != "rental_observation")
+    )
+    if not geo_res["ok"]:
+        _quarantine_backfill_row(
+            db, run_id=run_id, dataset_id=ds_row.id, source_id=ds_row.source_id,
+            entity_type=mode, reason=geo_res["reason"],
+            issues=[ValidationIssue(geo_res["check"], "high", geo_res["reason"])],
+            raw_payload=rec.get("raw_payload") or rec,
+            source_record_id=rec.get("source_record_id") or f"row_{rec.get('row_num')}",
+            city_id=geo_res["city_id"],
+        )
+        return "quarantined"
+
+    cid = geo_res["city_id"]
+    lid = geo_res["locality_id"]
+    if req.city_name and geo_res["city_name"].strip().lower() != req.city_name.strip().lower():
+        return "skipped"
+    if req.state_name:
+        st_row = db.query(State).filter(State.id == city_objs[cid].state_id).first()
+        if st_row and st_row.name.strip().lower() != req.state_name.strip().lower():
+            return "skipped"
+
+    pdate = rec.get("period_date")
+
+    if mode == "property_listing":
+        cand = {**rec, "locality_id": lid, "city_id": cid}
+        v_out = validate_listing_record(cand, known_locality_ids=known_locality_ids)
+        if not v_out.is_valid:
+            reason = "; ".join(i.details for i in v_out.issues)
+            _quarantine_backfill_row(
+                db, run_id=run_id, dataset_id=ds_row.id, source_id=ds_row.source_id,
+                entity_type="property_listing", reason=reason, issues=v_out.issues,
+                raw_payload=rec.get("raw_payload") or rec,
+                source_record_id=rec.get("source_record_id"), city_id=cid,
+            )
+            return "quarantined"
+
+        src_rid = str(rec["source_record_id"])
+        r_hash = str(rec["record_hash"])
+        sig = (lid, float(rec["asking_price_inr"]), float(rec["built_up_area_sqft"]))
+        seen_src = state["seen_listing_src_ids"]
+        if src_rid in seen_src:
+            if seen_src[src_rid] != sig:
+                reason = f"Conflicting PropertyListing source_record_id '{src_rid}' inside batch."
+                _quarantine_backfill_row(
+                    db, run_id=run_id, dataset_id=ds_row.id, source_id=ds_row.source_id,
+                    entity_type="property_listing", reason=reason,
+                    issues=[ValidationIssue("conflicting_observation", "high", reason)],
+                    raw_payload=rec.get("raw_payload") or rec, source_record_id=src_rid, city_id=cid,
+                )
+                return "conflicting"
+            return "deduplicated"
+
+        ex_by_src = (
+            db.query(PropertyListing)
+            .filter(PropertyListing.source_id == ds_row.source_id, PropertyListing.source_record_id == src_rid)
+            .first()
+        )
+        if ex_by_src is not None:
+            ex_sig = (ex_by_src.locality_id, float(ex_by_src.asking_price_inr), float(ex_by_src.built_up_area_sqft))
+            if ex_sig != sig:
+                reason = f"Conflicting PropertyListing source_record_id '{src_rid}': existing={ex_sig}, incoming={sig}"
+                _quarantine_backfill_row(
+                    db, run_id=run_id, dataset_id=ds_row.id, source_id=ds_row.source_id,
+                    entity_type="property_listing", reason=reason,
+                    issues=[ValidationIssue("conflicting_observation", "high", reason)],
+                    raw_payload=rec.get("raw_payload") or rec, source_record_id=src_rid, city_id=cid,
+                )
+                return "conflicting"
+            return "deduplicated"
+
+        if r_hash in state["seen_listing_hashes"] or db.query(PropertyListing).filter(PropertyListing.record_hash == r_hash).first():
+            return "deduplicated"
+
+        probe_item = {
+            "locality_id": lid,
+            "bedrooms": rec.get("bedrooms"),
+            "built_up_area_sqft": rec.get("built_up_area_sqft"),
+            "asking_price_inr": rec.get("asking_price_inr"),
+            "event_timestamp": rec.get("event_timestamp"),
+            "record_hash": r_hash,
+        }
+        _, base_dups = detect_duplicate_listings(state["intra_listings"])
+        _, with_dups = detect_duplicate_listings(state["intra_listings"] + [probe_item])
+        if len(with_dups) > len(base_dups) or _near_dup_match_in_db(db, cand, lid):
+            return "deduplicated"
+
+        seen_src[src_rid] = sig
+        state["seen_listing_hashes"].add(r_hash)
+        state["intra_listings"].append(probe_item)
+        if not req.dry_run:
+            origin_val = "fixture_test" if is_fix else str(rec.get("data_origin") or "licensed_partner_feed")
+            db.add(
+                PropertyListing(
+                    locality_id=lid,
+                    source_id=ds_row.source_id,
+                    source_record_id=src_rid[:160],
+                    record_hash=r_hash,
+                    property_segment=str(rec.get("property_segment") or "residential")[:32],
+                    property_type=str(rec.get("property_type") or "apartment")[:64],
+                    title=str(rec.get("title") or "Verified Property Listing")[:255],
+                    asking_price_inr=float(rec["asking_price_inr"]),
+                    built_up_area_sqft=float(rec["built_up_area_sqft"]),
+                    carpet_area_sqft=rec.get("carpet_area_sqft"),
+                    price_per_sqft_inr=float(rec["price_per_sqft_inr"] or (float(rec["asking_price_inr"]) / float(rec["built_up_area_sqft"]))),
+                    bedrooms=int(rec["bedrooms"]),
+                    bathrooms=int(rec.get("bathrooms") or rec["bedrooms"]),
+                    property_age_years=float(rec.get("property_age_years") or 0.0),
+                    floor_number=int(rec.get("floor_number") or 1),
+                    total_floors=int(rec.get("total_floors") or 4),
+                    condition=str(rec.get("condition") or "good")[:32],
+                    event_timestamp=rec["event_timestamp"],
+                    publication_timestamp=rec.get("publication_timestamp"),
+                    validation_status="validated",
+                    quality_score=float(v_out.quality_score),
+                    is_duplicate=False,
+                    is_stale=bool(v_out.is_stale),
+                    is_synthetic=is_fix,
+                    data_origin=origin_val[:48],
+                    currency="INR",
+                    measurement_unit="sqft",
+                    source_reference=str(rec.get("source_reference") or src_ref)[:240],
+                    license_classification=("fixture_test" if is_fix else str(rec.get("license_classification") or "authorized_import"))[:48],
+                    verification_status=("fixture_only" if is_fix else str(rec.get("verification_status") or "verified_licensed"))[:32],
+                    raw_payload_json=rec.get("raw_payload"),
+                )
+            )
+        return "accepted"
+
+    if mode == "transaction":
+        cand = {**rec, "locality_id": lid, "city_id": cid}
+        v_out = validate_transaction_record(cand, known_locality_ids=known_locality_ids)
+        if not v_out.is_valid:
+            reason = "; ".join(i.details for i in v_out.issues)
+            _quarantine_backfill_row(
+                db, run_id=run_id, dataset_id=ds_row.id, source_id=ds_row.source_id,
+                entity_type="transaction", reason=reason, issues=v_out.issues,
+                raw_payload=rec.get("raw_payload") or rec,
+                source_record_id=rec.get("source_record_id"), city_id=cid,
+            )
+            return "quarantined"
+
+        src_rid = str(rec["source_record_id"])
+        r_hash = str(rec["record_hash"])
+        sig = (lid, float(rec["registered_price_inr"]), float(rec["built_up_area_sqft"]), rec["registration_date"])
+        seen_tx = state["seen_tx_src_ids"]
+        if src_rid in seen_tx:
+            if seen_tx[src_rid] != sig:
+                reason = f"Conflicting Transaction source_record_id '{src_rid}' inside batch."
+                _quarantine_backfill_row(
+                    db, run_id=run_id, dataset_id=ds_row.id, source_id=ds_row.source_id,
+                    entity_type="transaction", reason=reason,
+                    issues=[ValidationIssue("conflicting_observation", "high", reason)],
+                    raw_payload=rec.get("raw_payload") or rec, source_record_id=src_rid, city_id=cid,
+                )
+                return "conflicting"
+            return "deduplicated"
+
+        ex_tx = (
+            db.query(Transaction)
+            .filter(Transaction.source_id == ds_row.source_id, Transaction.source_record_id == src_rid)
+            .first()
+        )
+        if ex_tx is not None:
+            ex_sig = (ex_tx.locality_id, float(ex_tx.registered_price_inr), float(ex_tx.built_up_area_sqft), ex_tx.registration_date)
+            if ex_sig != sig:
+                reason = f"Conflicting Transaction source_record_id '{src_rid}': existing={ex_sig}, incoming={sig}"
+                _quarantine_backfill_row(
+                    db, run_id=run_id, dataset_id=ds_row.id, source_id=ds_row.source_id,
+                    entity_type="transaction", reason=reason,
+                    issues=[ValidationIssue("conflicting_observation", "high", reason)],
+                    raw_payload=rec.get("raw_payload") or rec, source_record_id=src_rid, city_id=cid,
+                )
+                return "conflicting"
+            return "deduplicated"
+
+        if r_hash in state["seen_tx_hashes"] or db.query(Transaction).filter(Transaction.record_hash == r_hash).first():
+            return "deduplicated"
+
+        seen_tx[src_rid] = sig
+        state["seen_tx_hashes"].add(r_hash)
+        if not req.dry_run:
+            origin_val = "fixture_test" if is_fix else str(rec.get("data_origin") or "official_registration_extract")
+            db.add(
+                Transaction(
+                    locality_id=lid,
+                    source_id=ds_row.source_id,
+                    source_record_id=src_rid[:160],
+                    record_hash=r_hash,
+                    property_segment=str(rec.get("property_segment") or "residential")[:32],
+                    property_type=str(rec.get("property_type") or "apartment")[:64],
+                    registered_price_inr=float(rec["registered_price_inr"]),
+                    built_up_area_sqft=float(rec["built_up_area_sqft"]),
+                    carpet_area_sqft=rec.get("carpet_area_sqft"),
+                    price_per_sqft_inr=float(rec["price_per_sqft_inr"] or (float(rec["registered_price_inr"]) / float(rec["built_up_area_sqft"]))),
+                    registration_date=rec["registration_date"],
+                    publication_date=rec.get("publication_date"),
+                    validation_status="validated",
+                    quality_score=float(v_out.quality_score),
+                    is_synthetic=is_fix,
+                    data_origin=origin_val[:48],
+                    currency="INR",
+                    measurement_unit="sqft",
+                    source_reference=str(rec.get("source_reference") or src_ref)[:240],
+                    license_classification=("fixture_test" if is_fix else str(rec.get("license_classification") or "authorized_import"))[:48],
+                    verification_status=("fixture_only" if is_fix else str(rec.get("verification_status") or "verified_official"))[:32],
+                    raw_payload_json=rec.get("raw_payload"),
+                )
+            )
+        return "accepted"
+
+    if mode == "market_observation":
+        cand = {**rec, "locality_id": lid, "city_id": cid}
+        v_out = validate_market_observation_record(cand, known_locality_ids=known_locality_ids)
+        if not v_out.is_valid:
+            reason = "; ".join(i.details for i in v_out.issues)
+            _quarantine_backfill_row(
+                db, run_id=run_id, dataset_id=ds_row.id, source_id=ds_row.source_id,
+                entity_type="market_observation", reason=reason, issues=v_out.issues,
+                raw_payload=rec.get("raw_payload") or rec,
+                source_record_id=rec.get("source_record_id") or f"{lid}:{pdate}", city_id=cid,
+            )
+            return "quarantined"
+
+        origin_val = "fixture_test" if is_fix else str(rec.get("data_origin") or "licensed_partner_feed")[:48]
+        mo_key = (lid, rec["property_category"], rec["observation_type"], pdate, origin_val)
+        in_med = float(rec["median_price_sqft_inr"])
+        ex_med: Optional[float] = state["seen_market_obs"].get(mo_key)
+        if ex_med is None:
+            ex_mo = (
+                db.query(MarketObservation)
+                .filter(
+                    MarketObservation.locality_id == lid,
+                    MarketObservation.property_category == rec["property_category"],
+                    MarketObservation.observation_type == rec["observation_type"],
+                    MarketObservation.period_date == pdate,
+                    MarketObservation.data_origin == origin_val,
+                )
+                .first()
+            )
+            if ex_mo is not None:
+                ex_med = float(ex_mo.median_price_sqft_inr)
+        if ex_med is not None:
+            if abs(ex_med - in_med) > 1e-4:
+                reason = f"Conflicting MarketObservation for loc={lid}, {pdate}: existing={ex_med}, incoming={in_med}"
+                _quarantine_backfill_row(
+                    db, run_id=run_id, dataset_id=ds_row.id, source_id=ds_row.source_id,
+                    entity_type="market_observation", reason=reason,
+                    issues=[ValidationIssue("conflicting_observation", "high", reason)],
+                    raw_payload=rec.get("raw_payload") or rec,
+                    source_record_id=rec.get("source_record_id") or f"{lid}:{pdate}", city_id=cid,
+                )
+                return "conflicting"
+            return "deduplicated"
+
+        state["seen_market_obs"][mo_key] = in_med
+        if not req.dry_run:
+            db.add(
+                MarketObservation(
+                    locality_id=lid,
+                    city_id=cid,
+                    source_id=ds_row.source_id,
+                    property_segment=str(rec.get("property_segment") or "residential")[:32],
+                    property_category=str(rec["property_category"])[:64],
+                    observation_type=str(rec["observation_type"])[:48],
+                    period_date=pdate,
+                    publication_date=rec.get("publication_date"),
+                    median_price_sqft_inr=in_med,
+                    p25_price_sqft_inr=rec.get("p25_price_sqft_inr"),
+                    p75_price_sqft_inr=rec.get("p75_price_sqft_inr"),
+                    listing_count=int(rec.get("listing_count") or 0),
+                    transaction_count=int(rec.get("transaction_count") or 0),
+                    yoy_change_pct=rec.get("yoy_change_pct"),
+                    qoq_change_pct=rec.get("qoq_change_pct"),
+                    validation_status="validated",
+                    is_synthetic=is_fix,
+                    data_origin=origin_val,
+                    currency="INR",
+                    measurement_unit="sqft",
+                    source_reference=str(rec.get("source_reference") or src_ref)[:240],
+                    license_classification=("fixture_test" if is_fix else str(rec.get("license_classification") or "authorized_import"))[:48],
+                    verification_status=("fixture_only" if is_fix else str(rec.get("verification_status") or "verified_licensed"))[:32],
+                )
+            )
+        return "accepted"
+
+    # mode == "rental_observation"
+    cand = {**rec, "city_id": cid, "locality_id": lid}
+    v_out = validate_rental_observation(cand, known_city_ids=known_city_ids, known_locality_ids=known_locality_ids)
+    if not v_out.is_valid:
+        reason = "; ".join(i.details for i in v_out.issues)
+        _quarantine_backfill_row(
+            db, run_id=run_id, dataset_id=ds_row.id, source_id=ds_row.source_id,
+            entity_type="rental_observation", reason=reason, issues=v_out.issues,
+            raw_payload=rec.get("raw_payload") or rec,
+            source_record_id=rec.get("source_record_id") or f"{cid}:{lid}:{pdate}", city_id=cid,
+        )
+        return "quarantined"
+
+    origin_val = "fixture_test" if is_fix else str(rec.get("data_origin") or "licensed_partner_feed")[:48]
+    re_key = (cid, lid, rec["property_category"], rec["observation_type"], pdate, origin_val)
+    in_rent = (rec.get("monthly_rent_inr"), rec.get("rent_per_sqft_inr"))
+    ex_rent: Optional[tuple] = state["seen_rental_obs"].get(re_key)
+    if ex_rent is None:
+        ex_ro = (
+            db.query(RentalObservation)
+            .filter(
+                RentalObservation.city_id == cid,
+                RentalObservation.locality_id == lid,
+                RentalObservation.property_category == rec["property_category"],
+                RentalObservation.observation_type == rec["observation_type"],
+                RentalObservation.period_date == pdate,
+                RentalObservation.data_origin == origin_val,
+            )
+            .first()
+        )
+        if ex_ro is not None:
+            ex_rent = (ex_ro.monthly_rent_inr, ex_ro.rent_per_sqft_inr)
+    if ex_rent is not None:
+        if ex_rent != in_rent:
+            reason = f"Conflicting RentalObservation for city={cid}, {pdate}: existing={ex_rent}, incoming={in_rent}"
+            _quarantine_backfill_row(
+                db, run_id=run_id, dataset_id=ds_row.id, source_id=ds_row.source_id,
+                entity_type="rental_observation", reason=reason,
+                issues=[ValidationIssue("conflicting_observation", "high", reason)],
+                raw_payload=rec.get("raw_payload") or rec,
+                source_record_id=rec.get("source_record_id") or f"{cid}:{lid}:{pdate}", city_id=cid,
+            )
+            return "conflicting"
+        return "deduplicated"
+
+    state["seen_rental_obs"][re_key] = in_rent
+    if not req.dry_run:
+        db.add(
+            RentalObservation(
+                locality_id=lid,
+                city_id=cid,
+                source_id=ds_row.source_id,
+                property_segment=str(rec.get("property_segment") or "residential")[:32],
+                property_category=str(rec["property_category"])[:64],
+                observation_type=str(rec["observation_type"])[:48],
+                period_date=pdate,
+                publication_date=rec.get("publication_date"),
+                monthly_rent_inr=rec.get("monthly_rent_inr"),
+                rent_per_sqft_inr=rec.get("rent_per_sqft_inr"),
+                currency="INR",
+                measurement_unit="sqft",
+                sample_count=int(rec.get("sample_count") or 1),
+                validation_status="validated",
+                verification_status=("fixture_only" if is_fix else str(rec.get("verification_status") or "verified_licensed"))[:32],
+                is_synthetic=is_fix,
+                data_origin=origin_val,
+                source_reference=str(rec.get("source_reference") or src_ref)[:240],
+                license_classification=("fixture_test" if is_fix else str(rec.get("license_classification") or "authorized_import"))[:48],
+                raw_payload_json=rec.get("raw_payload"),
+            )
+        )
+    return "accepted"
 
 
 def _quarantine_backfill_row(
@@ -263,7 +809,7 @@ def run_controlled_backfill(db: Session, req: BackfillRequest) -> Dict[str, Any]
     - Respects licence gating, missing credential blocks, batch limits, date/geo filters, conflict quarantine,
       SHA-256 deduplication, and safe cursor resume after interruption.
     """
-    if db.query(DataSource).count() > 0:
+    if req.commit and db.query(DataSource).count() > 0:
         ensure_official_source_and_dataset_registry(db)
 
     ds_row = db.query(OfficialDataset).filter(OfficialDataset.dataset_key == req.dataset_key).first()
@@ -436,49 +982,67 @@ def run_controlled_backfill(db: Session, req: BackfillRequest) -> Dict[str, Any]
 
     headers = list(raw_rows[0].keys()) if raw_rows else []
 
-    # Check schema drift for tabular index / CPI sources
-    if ds_row.data_category in {"official_price_index", "cpi_housing_macro"}:
+    # Check schema drift for tabular index / CPI / property-level sources
+    mode_hint = (req.dataset_type or "").strip().lower() or None
+    if mode_hint in PROPERTY_SCHEMA_REQUIREMENTS:
+        drift = validate_schema_drift(headers, PROPERTY_SCHEMA_REQUIREMENTS[mode_hint])
+    elif ds_row.data_category in {"official_price_index", "cpi_housing_macro"}:
         required_cols = [{"quarter", "period_date", "period", "date", "month"}]
         if ds_row.data_category == "cpi_housing_macro":
             required_cols.append({"value", "index_value", "cpi_housing", "index"})
         drift = validate_schema_drift(headers, required_cols)
-        if not drift.is_valid:
-            reason = "; ".join(i.details for i in drift.issues)
-            _quarantine_backfill_row(
-                db,
-                run_id=run.id,
-                dataset_id=ds_row.id,
-                source_id=ds_row.source_id,
-                entity_type="dataset_schema",
-                reason=reason,
-                issues=drift.issues,
-                raw_payload={"headers": headers, "file": target_file.name},
-                source_record_id=target_file.name,
-            )
-            run.status = "quarantined"
-            run.records_fetched = len(raw_rows)
-            run.records_quarantined = 1
-            run.error_message = reason
-            run.completed_at = _utcnow()
-            db.commit()
-            return {
-                "run_id": run.id,
-                "dataset_key": req.dataset_key,
-                "status": "quarantined",
-                "checksum": sha,
-                "fetched": len(raw_rows),
-                "accepted": 0,
-                "rejected": 1,
-                "deduplicated": 0,
-                "quarantined": 1,
-                "conflicting": 0,
-                "cursor_offset": resume_offset,
-                "error": reason,
-            }
+    else:
+        drift = None
 
-    # Parse records according to dataset family
+    if drift is not None and not drift.is_valid:
+        reason = "; ".join(i.details for i in drift.issues)
+        _quarantine_backfill_row(
+            db,
+            run_id=run.id,
+            dataset_id=ds_row.id,
+            source_id=ds_row.source_id,
+            entity_type="dataset_schema",
+            reason=reason,
+            issues=drift.issues,
+            raw_payload={"headers": headers, "file": target_file.name},
+            source_record_id=target_file.name,
+        )
+        run.status = "quarantined"
+        run.records_fetched = len(raw_rows)
+        run.records_quarantined = 1
+        run.error_message = reason
+        run.completed_at = _utcnow()
+        db.commit()
+        return {
+            "run_id": run.id,
+            "dataset_key": req.dataset_key,
+            "status": "quarantined",
+            "checksum": sha,
+            "fetched": len(raw_rows),
+            "accepted": 0,
+            "rejected": 1,
+            "deduplicated": 0,
+            "quarantined": 1,
+            "conflicting": 0,
+            "cursor_offset": resume_offset,
+            "error": reason,
+        }
+
+    # Parse records according to dataset family or explicit property-level dataset_type
     src_ref = f"{req.dataset_key}:{target_file.name} [sha256:{sha[:12]}]"
-    if ds_row.dataset_key in {"rbi_hpi_all_india_quarterly", "rbi_dbie_hpi_18_cities"}:
+    if mode_hint == "property_listing" or (mode_hint is None and ds_row.data_category == "asking_listings"):
+        records = parse_property_listing_rows(raw_rows, source_ref=src_ref, is_fixture=req.is_fixture)
+        mode = "property_listing"
+    elif mode_hint == "transaction" or (mode_hint is None and ds_row.data_category == "registered_transactions"):
+        records = parse_transaction_rows(raw_rows, source_ref=src_ref, is_fixture=req.is_fixture)
+        mode = "transaction"
+    elif mode_hint == "market_observation" or (mode_hint is None and ds_row.data_category == "market_observations"):
+        records = parse_market_observation_rows(raw_rows, source_ref=src_ref, is_fixture=req.is_fixture)
+        mode = "market_observation"
+    elif mode_hint == "rental_observation" or (mode_hint is None and ds_row.data_category == "rental_observations"):
+        records = parse_rental_observation_rows(raw_rows, source_ref=src_ref, is_fixture=req.is_fixture)
+        mode = "rental_observation"
+    elif ds_row.dataset_key in {"rbi_hpi_all_india_quarterly", "rbi_dbie_hpi_18_cities"}:
         records = parse_rbi_hpi_rows(raw_rows, source_ref=src_ref, is_fixture=req.is_fixture)
         mode = "market_index"
     elif ds_row.dataset_key == "nhb_residex_50_cities":
@@ -496,8 +1060,16 @@ def run_controlled_backfill(db: Session, req: BackfillRequest) -> Dict[str, Any]
     max_process = min(total_available, resume_offset + batch_size * max_batches)
     slice_records = records[resume_offset:max_process]
 
-    cities_map = {c.name: c.id for c in db.query(City).all()}
+    all_cities = db.query(City).all()
+    cities_map = {c.name: c.id for c in all_cities}
+    city_objs = {c.id: c for c in all_cities}
     known_city_ids = set(cities_map.values())
+    all_localities = db.query(Locality).all()
+    localities_by_city: Dict[int, Dict[str, int]] = {}
+    known_locality_ids: set[int] = set()
+    for loc in all_localities:
+        known_locality_ids.add(loc.id)
+        localities_by_city.setdefault(loc.city_id, {})[loc.name.strip().lower()] = loc.id
 
     accepted = 0
     quarantined = 0
@@ -508,6 +1080,15 @@ def run_controlled_backfill(db: Session, req: BackfillRequest) -> Dict[str, Any]
     interrupted = False
     seen_market_index: Dict[tuple, float] = {}
     seen_cpi_indicator: Dict[tuple, float] = {}
+    prop_state: Dict[str, Any] = {
+        "seen_listing_src_ids": {},
+        "seen_listing_hashes": set(),
+        "intra_listings": [],
+        "seen_tx_hashes": set(),
+        "seen_tx_src_ids": {},
+        "seen_market_obs": {},
+        "seen_rental_obs": {},
+    }
 
     for idx, rec in enumerate(slice_records):
         if req.simulate_interrupt_after is not None and idx >= req.simulate_interrupt_after:
@@ -521,6 +1102,35 @@ def run_controlled_backfill(db: Session, req: BackfillRequest) -> Dict[str, Any]
                 continue
             if req.end_date and pdate > req.end_date:
                 continue
+
+        if mode in {"property_listing", "transaction", "market_observation", "rental_observation"}:
+            outcome_tag = _process_property_level_row(
+                db,
+                mode=mode,
+                rec=rec,
+                req=req,
+                run_id=run.id,
+                ds_row=ds_row,
+                src_ref=src_ref,
+                cities_map=cities_map,
+                city_objs=city_objs,
+                known_city_ids=known_city_ids,
+                localities_by_city=localities_by_city,
+                known_locality_ids=known_locality_ids,
+                state=prop_state,
+            )
+            if outcome_tag == "accepted":
+                accepted += 1
+            elif outcome_tag == "deduplicated":
+                deduplicated += 1
+            elif outcome_tag == "quarantined":
+                quarantined += 1
+                rejected += 1
+            elif outcome_tag == "conflicting":
+                quarantined += 1
+                conflicting += 1
+                rejected += 1
+            continue
 
         if mode == "market_index":
             raw_city = rec.get("raw_city")
@@ -781,10 +1391,37 @@ def run_controlled_backfill(db: Session, req: BackfillRequest) -> Dict[str, Any]
             if src_row.license_status == "verified":
                 src_row.verification_status = "verified_official"
 
-    db.commit()
+    try:
+        if req.commit:
+            db.commit()
+        else:
+            db.flush()
+    except Exception as exc:
+        db.rollback()
+        err_txt = redact_secrets(str(exc))[:500]
+        if req.commit:
+            failed_run = db.query(IngestionRun).filter(IngestionRun.id == run.id).first()
+            if failed_run is None:
+                failed_run = IngestionRun(
+                    source_id=ds_row.source_id,
+                    status="failed_rolled_back",
+                    started_at=started_at,
+                    completed_at=_utcnow(),
+                    records_fetched=len(slice_records),
+                    error_message=err_txt,
+                    metadata_json={"dataset_key": req.dataset_key, "checksum": sha, "final_status": "failed_rolled_back"},
+                )
+                db.add(failed_run)
+            else:
+                failed_run.status = "failed_rolled_back"
+                failed_run.error_message = err_txt
+                failed_run.completed_at = _utcnow()
+            db.commit()
+        raise
     return {
         "run_id": run.id,
         "dataset_key": req.dataset_key,
+        "dataset_type": mode,
         "source_id": ds_row.source_id,
         "checksum": sha,
         "geographic_scope": req.geographic_scope,
@@ -814,11 +1451,50 @@ def compute_d3_geographic_and_state_coverage(db: Session) -> Dict[str, Any]:
     districts = db.query(District).all()
     cities_db = {c.id: c for c in db.query(City).all()}
 
-    # Pre-aggregate verified observation temporal continuity & freshness per city
+    # Pre-aggregate verified observation temporal continuity & freshness per city across all 4 property-level tables
     verified_obs_dates: Dict[int, List[date]] = {}
     for cid, pdate in (
         db.query(MarketObservation.city_id, MarketObservation.period_date)
-        .filter(MarketObservation.is_synthetic.is_(False), MarketObservation.validation_status == "validated")
+        .filter(
+            MarketObservation.is_synthetic.is_(False),
+            MarketObservation.validation_status == "validated",
+            MarketObservation.data_origin != "fixture_test",
+        )
+        .all()
+    ):
+        verified_obs_dates.setdefault(cid, []).append(pdate)
+    for cid, ev_ts in (
+        db.query(Locality.city_id, PropertyListing.event_timestamp)
+        .join(PropertyListing, PropertyListing.locality_id == Locality.id)
+        .filter(
+            PropertyListing.is_synthetic.is_(False),
+            PropertyListing.is_duplicate.is_(False),
+            PropertyListing.validation_status == "validated",
+            PropertyListing.data_origin != "fixture_test",
+        )
+        .all()
+    ):
+        if ev_ts is not None:
+            verified_obs_dates.setdefault(cid, []).append(ev_ts.date() if isinstance(ev_ts, datetime) else ev_ts)
+    for cid, reg_dt in (
+        db.query(Locality.city_id, Transaction.registration_date)
+        .join(Transaction, Transaction.locality_id == Locality.id)
+        .filter(
+            Transaction.is_synthetic.is_(False),
+            Transaction.validation_status == "validated",
+            Transaction.data_origin != "fixture_test",
+        )
+        .all()
+    ):
+        if reg_dt is not None:
+            verified_obs_dates.setdefault(cid, []).append(reg_dt)
+    for cid, pdate in (
+        db.query(RentalObservation.city_id, RentalObservation.period_date)
+        .filter(
+            RentalObservation.is_synthetic.is_(False),
+            RentalObservation.validation_status == "validated",
+            RentalObservation.data_origin != "fixture_test",
+        )
         .all()
     ):
         verified_obs_dates.setdefault(cid, []).append(pdate)
@@ -886,7 +1562,12 @@ def compute_d3_geographic_and_state_coverage(db: Session) -> Dict[str, Any]:
     for row in base_cov["cities"]:
         cid = row["city_id"]
         c_obj = cities_db.get(cid)
-        v_unit_obs = row["verified_listings"] + row["verified_transactions"] + row["verified_rentals"]
+        v_unit_obs = (
+            row["verified_listings"]
+            + row["verified_transactions"]
+            + row["verified_rentals"]
+            + row["verified_market_observations"]
+        )
         v_idx = row["official_city_index_rows"]
         v_infra = verified_infra_by_city.get(cid, 0)
         total_infra = row["official_infra_projects"]

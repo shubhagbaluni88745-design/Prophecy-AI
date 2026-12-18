@@ -18,6 +18,8 @@ from backend.app.db.models import (
     MarketObservation,
     Notification,
     PropertyListing,
+    QuarantinedRecord,
+    RentalObservation,
     State,
     Transaction,
 )
@@ -336,6 +338,24 @@ def get_market_overview(db: Session = Depends(get_db)):
         .all()
     )
 
+    agg_indices = db.query(func.count(MarketIndex.id)).filter(MarketIndex.is_synthetic.is_(False)).scalar() or 0
+    agg_cpi = (
+        db.query(func.count(EconomicIndicator.id))
+        .filter(EconomicIndicator.is_synthetic.is_(False), EconomicIndicator.indicator_code.like("MOSPI_CPI_%"))
+        .scalar()
+        or 0
+    )
+    v_listings = db.query(func.count(PropertyListing.id)).filter(PropertyListing.is_synthetic.is_(False), PropertyListing.is_duplicate.is_(False)).scalar() or 0
+    v_txns = db.query(func.count(Transaction.id)).filter(Transaction.is_synthetic.is_(False)).scalar() or 0
+    v_mobs = db.query(func.count(MarketObservation.id)).filter(MarketObservation.is_synthetic.is_(False)).scalar() or 0
+    v_rents = db.query(func.count(RentalObservation.id)).filter(RentalObservation.is_synthetic.is_(False)).scalar() or 0
+    s_rows = (
+        (db.query(func.count(PropertyListing.id)).filter(PropertyListing.is_synthetic.is_(True)).scalar() or 0)
+        + (db.query(func.count(Transaction.id)).filter(Transaction.is_synthetic.is_(True)).scalar() or 0)
+        + (db.query(func.count(MarketObservation.id)).filter(MarketObservation.is_synthetic.is_(True)).scalar() or 0)
+    )
+    q_rows = db.query(func.count(QuarantinedRecord.id)).scalar() or 0
+
     return {
         "kpis": {
             "tracked_localities": tracked_localities,
@@ -347,6 +367,15 @@ def get_market_overview(db: Session = Depends(get_db)):
             "unread_notifications": unread_notifications,
             "latest_data_collection_at": latest_obs_ts.isoformat() if latest_obs_ts else None,
             "demonstration_mode": True,
+        },
+        "data_separation": {
+            "official_aggregate_indicators": int(agg_indices + agg_cpi),
+            "verified_property_listings": int(v_listings),
+            "verified_transactions": int(v_txns),
+            "verified_market_observations": int(v_mobs),
+            "verified_rental_observations": int(v_rents),
+            "synthetic_demo_rows": int(s_rows),
+            "quarantined_rows": int(q_rows),
         },
         "national_indicators": national_indicators,
         "city_indices": city_indices,

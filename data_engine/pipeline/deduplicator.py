@@ -37,7 +37,7 @@ def detect_duplicate_listings(records: List[Dict[str, Any]]) -> Tuple[List[Dict[
                 e_ts = existing.get("event_timestamp")
                 r_ts = rec.get("event_timestamp")
                 if isinstance(e_ts, datetime) and isinstance(r_ts, datetime):
-                    if abs((e_ts - r_ts).days) <= 7:
+                    if abs((e_ts.date() - r_ts.date()).days) <= 7:
                         is_near_dup = True
                         break
                 else:

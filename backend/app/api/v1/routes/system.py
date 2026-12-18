@@ -31,11 +31,16 @@ from data_engine.pipeline.d3_readiness import (
     run_controlled_backfill,
 )
 from data_engine.pipeline.ingestion_service import run_connector_sync
-from data_engine.pipeline.manual_import import execute_manual_official_import
+from data_engine.pipeline.manual_import import (
+    execute_manual_official_import,
+    preview_manual_dataset_import,
+    save_uploaded_manual_file,
+)
 from data_engine.pipeline.official_registry import (
     attempt_lawful_dataset_acquisition,
     compute_geographic_coverage_matrix,
     ensure_official_source_and_dataset_registry,
+    register_authorized_dataset,
 )
 from data_engine.pipeline.trust_report import compute_data_trust_and_provenance_report
 from ml_engine.anomaly.detector import run_anomaly_detection
@@ -475,12 +480,150 @@ def trigger_d3_backfill(
 class D3ManualImportPayload(BaseModel):
     source_slug: str = Field(..., min_length=2, max_length=80)
     dataset_key: str = Field(..., min_length=2, max_length=100)
-    file_path: str = Field(..., min_length=3, max_length=300)
+    dataset_type: Optional[str] = Field(default=None, max_length=40)
+    file_path: Optional[str] = Field(default=None, max_length=300)
+    file_name: Optional[str] = Field(default=None, max_length=180)
+    file_content: Optional[str] = None
     state_name: Optional[str] = Field(default=None, max_length=80)
     city_name: Optional[str] = Field(default=None, max_length=80)
     start_date: Optional[date] = None
     end_date: Optional[date] = None
     dry_run: bool = False
+    confirmed: bool = False
+    preview_token: Optional[str] = Field(default=None, max_length=128)
+
+
+class RegisterAuthorizedDatasetPayload(BaseModel):
+    source_slug: str = Field(..., min_length=2, max_length=80)
+    dataset_key: str = Field(..., min_length=3, max_length=100)
+    title: str = Field(..., min_length=3, max_length=220)
+    publisher: str = Field(..., min_length=2, max_length=180)
+    data_category: str = Field(..., min_length=3, max_length=64)
+    geographic_resolution: str = Field(default="locality", max_length=32)
+    license_name: str = Field(..., min_length=3, max_length=160)
+    permitted_use: str = Field(..., min_length=5, max_length=1000)
+    attribution_text: str = Field(..., min_length=3, max_length=300)
+    dataset_url: str = Field(default="https://partner-feed.authorized.local", max_length=500)
+    license_status: str = Field(default="verified", max_length=32)
+    approved_for_ingestion: bool = True
+
+
+@router.post("/official-datasets/register-authorized")
+def register_authorized_official_dataset(
+    payload: RegisterAuthorizedDatasetPayload,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("admin")),
+):
+    try:
+        outcome = register_authorized_dataset(
+            db,
+            source_slug=payload.source_slug,
+            dataset_key=payload.dataset_key,
+            title=payload.title,
+            publisher=payload.publisher,
+            data_category=payload.data_category,
+            geographic_resolution=payload.geographic_resolution,
+            license_name=payload.license_name,
+            permitted_use=payload.permitted_use,
+            attribution_text=payload.attribution_text,
+            dataset_url=payload.dataset_url,
+            license_status=payload.license_status,
+            approved_for_ingestion=payload.approved_for_ingestion,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    record_audit_log(
+        db,
+        request,
+        action="register_authorized_dataset",
+        resource="/system/official-datasets/register-authorized",
+        user=current_user,
+        details=f"source={payload.source_slug}, dataset={payload.dataset_key}, action={outcome['action']}",
+    )
+    return outcome
+
+
+@router.post("/d3/manual-import/preview")
+def preview_d3_manual_import(
+    payload: D3ManualImportPayload,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("analyst", "admin")),
+):
+    target_path = payload.file_path
+    if not target_path:
+        if not payload.file_name or payload.file_content is None:
+            raise HTTPException(status_code=400, detail="Provide either file_path or (file_name and file_content).")
+        try:
+            saved = save_uploaded_manual_file(
+                payload.file_name,
+                payload.file_content.encode("utf-8"),
+                payload.source_slug,
+            )
+            target_path = str(saved)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    outcome = preview_manual_dataset_import(
+        db,
+        source_slug=payload.source_slug,
+        dataset_key=payload.dataset_key,
+        dataset_type=payload.dataset_type,
+        file_path=target_path,
+        state_name=payload.state_name,
+        city_name=payload.city_name,
+        start_date=payload.start_date,
+        end_date=payload.end_date,
+    )
+    record_audit_log(
+        db,
+        request,
+        action="d3_manual_import_preview",
+        resource="/system/d3/manual-import/preview",
+        user=current_user,
+        details=f"source={payload.source_slug}, dataset={payload.dataset_key}, outcome={outcome.get('outcome_status')}",
+    )
+    return outcome
+
+
+@router.post("/d3/manual-import/confirm")
+def confirm_d3_manual_import(
+    payload: D3ManualImportPayload,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("analyst", "admin")),
+):
+    if not payload.confirmed or not payload.preview_token:
+        raise HTTPException(status_code=400, detail="confirmed=true and preview_token are required before ingestion.")
+    if not payload.file_path:
+        raise HTTPException(status_code=400, detail="file_path from preview response is required.")
+    outcome = execute_manual_official_import(
+        db,
+        source_slug=payload.source_slug,
+        dataset_key=payload.dataset_key,
+        dataset_type=payload.dataset_type,
+        file_path=payload.file_path,
+        state_name=payload.state_name,
+        city_name=payload.city_name,
+        start_date=payload.start_date,
+        end_date=payload.end_date,
+        dry_run=False,
+        confirmed=True,
+        preview_token=payload.preview_token,
+        require_confirmation=True,
+    )
+    if outcome.get("outcome_status") == "confirmation_required":
+        raise HTTPException(status_code=400, detail=outcome.get("error") or "Invalid preview confirmation token.")
+    record_audit_log(
+        db,
+        request,
+        action="d3_manual_import_confirm",
+        resource="/system/d3/manual-import/confirm",
+        user=current_user,
+        details=f"source={payload.source_slug}, dataset={payload.dataset_key}, accepted={outcome.get('records_accepted')}",
+    )
+    return outcome
 
 
 @router.post("/d3/manual-import")
@@ -490,10 +633,13 @@ def trigger_d3_manual_import(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles("analyst", "admin")),
 ):
+    if not payload.file_path:
+        raise HTTPException(status_code=400, detail="file_path is required.")
     outcome = execute_manual_official_import(
         db,
         source_slug=payload.source_slug,
         dataset_key=payload.dataset_key,
+        dataset_type=payload.dataset_type,
         file_path=payload.file_path,
         state_name=payload.state_name,
         city_name=payload.city_name,

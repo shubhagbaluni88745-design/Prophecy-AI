@@ -288,4 +288,78 @@ describe("DataReliabilityModule Phase 1", () => {
     expect(screen.getByText(/DATA_GOV_IN_API_KEY: MISSING/i)).toBeInTheDocument();
     expect(screen.getByText(/Manual Official Import Staging:/i)).toBeInTheDocument();
   });
+
+  it("renders D3.9 A-G separation ledger, city readiness blockers, and preview-confirm import controls", async () => {
+    const mockD3WithCities = {
+      credentials: [],
+      geographic_summary: {
+        cities_total: 89,
+        cities_ready_for_real_data_training: 0,
+        coverage_breakdown: { verified_market_data: 0, official_reference_only: 17, synthetic_demo_only: 8 },
+        training_eligibility_breakdown: { NOT_READY_SYNTHETIC_DEMO_ONLY: 8 },
+      },
+      separated_readiness_scores: {
+        mean_city_data_quality_score: 40.6,
+        mean_city_data_coverage_score: 6.7,
+        mean_city_data_freshness_score: 17.0,
+        mean_city_provenance_score: 41.9,
+        quarantined_open_records: 12634,
+        note: "Scores remain strictly separated.",
+      },
+      cities: [
+        {
+          city_id: 2,
+          city_name: "Noida",
+          state_name: "Uttar Pradesh",
+          official_hpi_city_rows: 0,
+          state_economic_indicators: 178,
+          historical_months_verified: 0,
+          freshness_status: "synthetic_only",
+          coverage_classification: "synthetic_demo_only",
+          training_eligibility_status: "NOT_READY_SYNTHETIC_DEMO_ONLY",
+          real_data_training_ready: false,
+          primary_blocker: "Synthetic NCR baseline only; commercial listings/IGRS transactions unconfigured",
+        },
+      ],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (String(url).includes("/system/d3/readiness")) {
+          return Promise.resolve({ ok: true, json: async () => mockD3WithCities } as Response);
+        }
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            ...mockDataHealth,
+            inventory: {
+              ...mockDataHealth.inventory,
+              verified_official_indices: 1143,
+              cpi_housing_indicators_count: 6580,
+              verified_transactions: 0,
+              verified_market_observations: 0,
+              verified_rental_observations: 0,
+              quarantined_table_records: 12634,
+            },
+          }),
+        } as Response);
+      })
+    );
+
+    render(<DataReliabilityModule user={mockAdmin} />);
+    await waitFor(() => {
+      expect(screen.getByText(/Separated Data Category Ledger/i)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/A\. Official Aggregate/i)).toBeInTheDocument();
+    expect(screen.getByText(/B\. Verified Listings/i)).toBeInTheDocument();
+    expect(screen.getByText(/C\. Verified Transactions/i)).toBeInTheDocument();
+    expect(screen.getByText(/D\. Verified Market Obs/i)).toBeInTheDocument();
+    expect(screen.getByText(/E\. Verified Rentals/i)).toBeInTheDocument();
+    expect(screen.getByText(/F\. Synthetic Demo/i)).toBeInTheDocument();
+    expect(screen.getByText(/G\. Quarantined/i)).toBeInTheDocument();
+    expect(screen.getByText(/Controlled Property-Level Dataset Import/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Preview & Validate/i })).toBeInTheDocument();
+    expect(screen.getByText(/NOT_READY_SYNTHETIC_DEMO_ONLY \(0m\/24m\)/i)).toBeInTheDocument();
+  });
 });

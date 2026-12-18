@@ -19,48 +19,22 @@ class ValidationOutcome:
     issues: List[ValidationIssue] = field(default_factory=list)
 
 
-def validate_listing_record(
-    record: Dict[str, Any],
-    known_locality_ids: Optional[Set[int]] = None,
-    stale_days_threshold: int = 180,
-) -> ValidationOutcome:
-    issues: List[ValidationIssue] = []
-    score = 1.0
-    is_stale = False
-
-    required = ["locality_id", "property_type", "asking_price_inr", "built_up_area_sqft", "bedrooms"]
-    for req in required:
-        if record.get(req) is None:
-            issues.append(
-                ValidationIssue(
-                    check_name="missing_required_field",
-                    severity="high",
-                    details=f"Missing required field '{req}'.",
-                )
-            )
-            score -= 0.4
-
-    loc_id = record.get("locality_id")
-    if known_locality_ids is not None and loc_id not in known_locality_ids:
-        issues.append(
-            ValidationIssue(
-                check_name="invalid_geographic_mapping",
-                severity="high",
-                details=f"locality_id={loc_id} does not exist in geographical registry.",
-            )
-        )
-        score -= 0.5
-
-    price = float(record.get("asking_price_inr") or 0)
-    area = float(record.get("built_up_area_sqft") or 0)
-    carpet = record.get("carpet_area_sqft")
-
+def _validate_area_and_price_bounds(
+    issues: List[ValidationIssue],
+    score: float,
+    price: float,
+    area: float,
+    carpet: Optional[Any],
+    supplied_ppsf: Optional[Any],
+    price_label: str = "asking",
+) -> float:
+    """Shared residential unit area, carpet-ratio, INR/sqft, and unit-price consistency bounds."""
     if price <= 0:
         issues.append(
             ValidationIssue(
                 check_name="invalid_price",
                 severity="high",
-                details=f"Non-positive asking price: {price}.",
+                details=f"Non-positive {price_label} price: {price}.",
             )
         )
         score -= 0.5
@@ -97,7 +71,6 @@ def validate_listing_record(
             )
             score -= 0.45
 
-        supplied_ppsf = record.get("price_per_sqft_inr")
         if supplied_ppsf is not None and float(supplied_ppsf) > 0:
             diff_ratio = abs(float(supplied_ppsf) - ppsf) / ppsf
             if diff_ratio > 0.03:
@@ -107,11 +80,129 @@ def validate_listing_record(
                         severity="medium",
                         details=(
                             f"Supplied price/sqft ({float(supplied_ppsf):.2f}) diverges "
-                            f"{diff_ratio * 100:.1f}% from asking_price / built_up_area ({ppsf:.2f})."
+                            f"{diff_ratio * 100:.1f}% from {price_label}_price / built_up_area ({ppsf:.2f})."
                         ),
                     )
                 )
                 score -= 0.25
+    return score
+
+
+def validate_provenance_and_licensing(
+    record: Dict[str, Any],
+    *,
+    is_fixture: bool = False,
+    observation_date_keys: tuple[str, ...] = ("event_timestamp", "registration_date", "period_date"),
+) -> ValidationOutcome:
+    """
+    Enforces strict D3.9 provenance & non-synthetic rules on property-level records:
+      - Blocks missing source attribution/reference or missing observation date.
+      - Never allows synthetic, hypothetical, or unapproved rows to promote as verified.
+    """
+    issues: List[ValidationIssue] = []
+    score = 1.0
+
+    src_ref = str(record.get("source_reference") or "").strip()
+    if not src_ref:
+        issues.append(
+            ValidationIssue(
+                check_name="missing_provenance",
+                severity="high",
+                details="Missing original source_reference attribution.",
+            )
+        )
+        score -= 0.5
+
+    has_date = any(record.get(k) is not None for k in observation_date_keys)
+    if not has_date:
+        issues.append(
+            ValidationIssue(
+                check_name="missing_observation_date",
+                severity="high",
+                details=f"Missing original observation date ({'/'.join(observation_date_keys)}).",
+            )
+        )
+        score -= 0.5
+
+    origin = str(record.get("data_origin") or "").strip().lower()
+    ver_stat = str(record.get("verification_status") or "").strip().lower()
+    lic_class = str(record.get("license_classification") or "").strip().lower()
+    is_synth_flag = bool(record.get("is_synthetic")) and not is_fixture
+    if (
+        is_synth_flag
+        or "synthetic" in origin
+        or "hypothetical" in origin
+        or "simulat" in origin
+        or ver_stat in {"synthetic_baseline", "synthetic", "hypothetical", "simulated", "unverified"}
+        or lic_class in {"synthetic_demo", "unverified", "restricted"}
+    ):
+        issues.append(
+            ValidationIssue(
+                check_name="synthetic_or_unlicensed_promotion_blocked",
+                severity="high",
+                details=(
+                    f"Blocked non-verified/synthetic/unlicensed row "
+                    f"(is_synthetic={record.get('is_synthetic')}, origin={origin!r}, "
+                    f"verification={ver_stat!r}, license={lic_class!r})."
+                ),
+            )
+        )
+        score -= 0.6
+
+    has_high = any(i.severity == "high" for i in issues)
+    clamped = max(0.0, round(score, 3))
+    is_valid = not has_high and clamped >= 0.6
+    return ValidationOutcome(
+        is_valid=is_valid,
+        status="validated" if is_valid else "quarantined",
+        quality_score=clamped,
+        issues=issues,
+    )
+
+
+def validate_listing_record(
+    record: Dict[str, Any],
+    known_locality_ids: Optional[Set[int]] = None,
+    stale_days_threshold: int = 180,
+) -> ValidationOutcome:
+    issues: List[ValidationIssue] = []
+    score = 1.0
+    is_stale = False
+
+    required = ["locality_id", "property_type", "asking_price_inr", "built_up_area_sqft", "bedrooms"]
+    for req in required:
+        if record.get(req) is None:
+            issues.append(
+                ValidationIssue(
+                    check_name="missing_required_field",
+                    severity="high",
+                    details=f"Missing required field '{req}'.",
+                )
+            )
+            score -= 0.4
+
+    loc_id = record.get("locality_id")
+    if known_locality_ids is not None and loc_id not in known_locality_ids:
+        issues.append(
+            ValidationIssue(
+                check_name="invalid_geographic_mapping",
+                severity="high",
+                details=f"locality_id={loc_id} does not exist in geographical registry.",
+            )
+        )
+        score -= 0.5
+
+    price = float(record.get("asking_price_inr") or 0)
+    area = float(record.get("built_up_area_sqft") or 0)
+    score = _validate_area_and_price_bounds(
+        issues,
+        score,
+        price=price,
+        area=area,
+        carpet=record.get("carpet_area_sqft"),
+        supplied_ppsf=record.get("price_per_sqft_inr"),
+        price_label="asking",
+    )
 
     event_ts = record.get("event_timestamp")
     if isinstance(event_ts, datetime):
@@ -389,6 +480,7 @@ def validate_schema_drift(headers: List[str], required_column_groups: List[Set[s
 def validate_rental_observation(
     record: Dict[str, Any],
     known_city_ids: Optional[Set[int]] = None,
+    known_locality_ids: Optional[Set[int]] = None,
 ) -> ValidationOutcome:
     """Validates separate rental asking / registered lease observations cleanly."""
     issues: List[ValidationIssue] = []
@@ -408,6 +500,11 @@ def validate_rental_observation(
         issues.append(ValidationIssue("invalid_city_mapping", "high", f"Unmapped city_id={cid} for rental observation."))
         score -= 0.5
 
+    lid = record.get("locality_id")
+    if lid is not None and known_locality_ids is not None and lid not in known_locality_ids:
+        issues.append(ValidationIssue("invalid_geographic_mapping", "high", f"Unmapped locality_id={lid} for rental observation."))
+        score -= 0.5
+
     monthly = record.get("monthly_rent_inr")
     rent_psf = record.get("rent_per_sqft_inr")
     if monthly is None and rent_psf is None:
@@ -424,6 +521,76 @@ def validate_rental_observation(
     clamped = max(0.0, round(score, 3))
     is_valid = not has_high and clamped >= 0.6
     return ValidationOutcome(is_valid=is_valid, status="validated" if is_valid else "quarantined", quality_score=clamped, issues=issues)
+
+
+def validate_transaction_record(
+    record: Dict[str, Any],
+    known_locality_ids: Optional[Set[int]] = None,
+    stale_days_threshold: int = 365,
+) -> ValidationOutcome:
+    """Validates unit-level registered property sale deed transactions."""
+    issues: List[ValidationIssue] = []
+    score = 1.0
+    is_stale = False
+
+    for req in ("locality_id", "property_type", "registered_price_inr", "built_up_area_sqft", "registration_date"):
+        if record.get(req) is None:
+            issues.append(
+                ValidationIssue(
+                    check_name="missing_required_transaction_field",
+                    severity="high",
+                    details=f"Missing required field '{req}'.",
+                )
+            )
+            score -= 0.4
+
+    loc_id = record.get("locality_id")
+    if known_locality_ids is not None and loc_id not in known_locality_ids:
+        issues.append(
+            ValidationIssue(
+                check_name="invalid_geographic_mapping",
+                severity="high",
+                details=f"locality_id={loc_id} does not exist in geographical registry.",
+            )
+        )
+        score -= 0.5
+
+    price = float(record.get("registered_price_inr") or 0)
+    area = float(record.get("built_up_area_sqft") or 0)
+    score = _validate_area_and_price_bounds(
+        issues,
+        score,
+        price=price,
+        area=area,
+        carpet=record.get("carpet_area_sqft"),
+        supplied_ppsf=record.get("price_per_sqft_inr"),
+        price_label="registered",
+    )
+
+    reg_dt = record.get("registration_date")
+    if reg_dt is not None:
+        reg_date = reg_dt.date() if isinstance(reg_dt, datetime) else reg_dt
+        if (datetime.now(timezone.utc).date() - reg_date).days > stale_days_threshold:
+            is_stale = True
+            issues.append(
+                ValidationIssue(
+                    check_name="stale_transaction_data",
+                    severity="low",
+                    details=f"Registration date {reg_date.isoformat()} is older than {stale_days_threshold} days.",
+                )
+            )
+            score -= 0.1
+
+    has_high = any(i.severity == "high" for i in issues)
+    clamped = max(0.0, round(score, 3))
+    is_valid = not has_high and clamped >= 0.6
+    return ValidationOutcome(
+        is_valid=is_valid,
+        status="validated" if is_valid else "quarantined",
+        quality_score=clamped,
+        is_stale=is_stale,
+        issues=issues,
+    )
 
 
 def validate_dataset_licence_gate(license_status: str, approved_for_ingestion: bool) -> ValidationOutcome:

@@ -50,6 +50,15 @@ interface OverviewResponse {
     latest_data_collection_at: string | null;
     demonstration_mode: boolean;
   };
+  data_separation?: {
+    official_aggregate_indicators: number;
+    verified_property_listings: number;
+    verified_transactions: number;
+    verified_market_observations: number;
+    verified_rental_observations: number;
+    synthetic_demo_rows: number;
+    quarantined_rows: number;
+  };
   national_indicators: Array<{
     name: string;
     code: string;
@@ -337,6 +346,50 @@ export const OverviewModule: React.FC<{
                 Preferences
               </button>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* A-G Data Separation Disclosure Strip */}
+      {data.data_separation && (
+        <div className="bg-navy-900 border border-slate-800 rounded-lg p-3.5 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-200">
+              Data Separation Posture (Official Aggregate vs Verified Unit vs Synthetic vs Quarantined)
+            </span>
+            <span className="text-[11px] text-slate-400">
+              Aggregate HPI/CPI indices never count toward verified unit transactions
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 text-[11px]">
+            <div className="p-2 rounded bg-navy-950 border border-sky-800/50">
+              <div className="text-slate-400">A. Official HPI/CPI</div>
+              <div className="font-mono font-semibold text-sky-300 mt-0.5 tabular-nums">{data.data_separation.official_aggregate_indicators.toLocaleString()}</div>
+            </div>
+            <div className="p-2 rounded bg-navy-950 border border-emerald-800/40">
+              <div className="text-slate-400">B. Verified Listings</div>
+              <div className="font-mono font-semibold text-emerald-300 mt-0.5 tabular-nums">{data.data_separation.verified_property_listings}</div>
+            </div>
+            <div className="p-2 rounded bg-navy-950 border border-emerald-800/40">
+              <div className="text-slate-400">C. Verified Deeds</div>
+              <div className="font-mono font-semibold text-emerald-300 mt-0.5 tabular-nums">{data.data_separation.verified_transactions}</div>
+            </div>
+            <div className="p-2 rounded bg-navy-950 border border-emerald-800/40">
+              <div className="text-slate-400">D. Verified Market Obs</div>
+              <div className="font-mono font-semibold text-emerald-300 mt-0.5 tabular-nums">{data.data_separation.verified_market_observations}</div>
+            </div>
+            <div className="p-2 rounded bg-navy-950 border border-emerald-800/40">
+              <div className="text-slate-400">E. Verified Rentals</div>
+              <div className="font-mono font-semibold text-emerald-300 mt-0.5 tabular-nums">{data.data_separation.verified_rental_observations}</div>
+            </div>
+            <div className="p-2 rounded bg-navy-950 border border-amber-800/40">
+              <div className="text-slate-400">F. Synthetic Demo</div>
+              <div className="font-mono font-semibold text-amber-300 mt-0.5 tabular-nums">{data.data_separation.synthetic_demo_rows.toLocaleString()}</div>
+            </div>
+            <div className="p-2 rounded bg-navy-950 border border-rose-800/40">
+              <div className="text-slate-400">G. Quarantined</div>
+              <div className="font-mono font-semibold text-rose-300 mt-0.5 tabular-nums">{data.data_separation.quarantined_rows.toLocaleString()}</div>
+            </div>
           </div>
         </div>
       )}

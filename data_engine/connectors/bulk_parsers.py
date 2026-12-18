@@ -9,11 +9,16 @@ import json
 import re
 import xml.etree.ElementTree as ET
 import zipfile
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from data_engine.pipeline.normalizer import normalize_period_date
+from data_engine.pipeline.normalizer import (
+    convert_area_to_sqft,
+    normalize_indian_currency_to_inr,
+    normalize_period_date,
+    normalize_property_type,
+)
 
 
 def _try_parse_rbi_webi_sections(raw_rows: List[List[str]]) -> Optional[List[Dict[str, str]]]:
@@ -409,6 +414,276 @@ def parse_mospi_cpi_rows(
                 "source_reference": str(_pick(lm, "source_reference") or source_ref),
                 "is_fixture": is_fixture or str(_pick(lm, "is_fixture") or "").lower() in {"1", "true", "yes"},
                 "raw_payload": dict(row),
+            }
+        )
+    return parsed
+
+
+def _parse_bool_flag(val: Any) -> bool:
+    if isinstance(val, bool):
+        return val
+    return str(val or "").strip().lower() in {"1", "true", "yes"}
+
+
+def _row_provenance_fields(
+    lm: Dict[str, Any],
+    source_ref: str,
+    is_fixture: bool,
+    default_origin: str,
+    default_license: str = "authorized_import",
+) -> Dict[str, Any]:
+    raw_origin = str(_pick(lm, "data_origin") or default_origin).strip()
+    raw_ver = str(_pick(lm, "verification_status") or ("fixture_only" if is_fixture else "verified_licensed")).strip()
+    raw_lic = str(_pick(lm, "license_classification", "license_status") or ("fixture_test" if is_fixture else default_license)).strip()
+    if "source_reference" in lm:
+        resolved_src_ref = str(lm.get("source_reference") or "").strip()
+    else:
+        resolved_src_ref = str(source_ref).strip()
+    return {
+        "source_reference": resolved_src_ref,
+        "data_origin": raw_origin,
+        "verification_status": raw_ver,
+        "license_classification": raw_lic,
+        "is_synthetic": _parse_bool_flag(_pick(lm, "is_synthetic")),
+        "is_fixture": is_fixture or _parse_bool_flag(_pick(lm, "is_fixture")),
+    }
+
+
+def _row_hash(payload: Dict[str, Any]) -> str:
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+
+
+def parse_property_listing_rows(
+    raw_rows: List[Dict[str, Any]],
+    source_ref: str,
+    is_fixture: bool = False,
+) -> List[Dict[str, Any]]:
+    """Normalizes authorized CSV/JSON/XLSX property asking listing rows into PropertyListing candidates."""
+    parsed: List[Dict[str, Any]] = []
+    for idx, row in enumerate(raw_rows, start=1):
+        lm = _lower_key_map(row)
+        area_unit = str(_pick(lm, "area_unit", "measurement_unit", "unit") or "sqft")
+        built_up_raw = _safe_float(_pick(lm, "built_up_area_sqft", "built_up_area", "super_area", "area_sqft", "area"))
+        built_up = convert_area_to_sqft(built_up_raw, area_unit) if built_up_raw is not None else None
+        carpet_raw = _safe_float(_pick(lm, "carpet_area_sqft", "carpet_area"))
+        carpet = convert_area_to_sqft(carpet_raw, area_unit) if carpet_raw is not None else None
+
+        raw_price = _pick(lm, "asking_price_inr", "asking_price", "price_inr", "price")
+        price_inr = normalize_indian_currency_to_inr(raw_price) if raw_price is not None else None
+        if price_inr is None:
+            price_inr = _safe_float(raw_price)
+        ppsf = _safe_float(_pick(lm, "price_per_sqft_inr", "price_per_sqft", "psf"))
+        if ppsf is None and price_inr and built_up and built_up > 0:
+            ppsf = round(price_inr / built_up, 2)
+
+        ev_date = normalize_period_date(_pick(lm, "event_timestamp", "observation_date", "listing_date", "period_date", "date"))
+        ev_ts = datetime(ev_date.year, ev_date.month, ev_date.day, tzinfo=timezone.utc) if ev_date else None
+        pub_date = normalize_period_date(_pick(lm, "publication_timestamp", "publication_date"))
+        pub_ts = datetime(pub_date.year, pub_date.month, pub_date.day, tzinfo=timezone.utc) if pub_date else None
+
+        prop_type = normalize_property_type(str(_pick(lm, "property_type", "property_category") or "apartment"))
+        prov = _row_provenance_fields(lm, source_ref, is_fixture, default_origin="licensed_partner_feed")
+        city_str = str(_pick(lm, "city", "city_name") or "").strip()
+        loc_str = str(_pick(lm, "locality", "locality_name", "micro_market") or "").strip()
+        src_rec_id = _pick(lm, "source_record_id", "listing_id", "external_id", "id")
+
+        bed_f = _safe_float(_pick(lm, "bedrooms", "bhk"))
+        bath_f = _safe_float(_pick(lm, "bathrooms"))
+        floor_f = _safe_float(_pick(lm, "floor_number", "floor"))
+        total_fl_f = _safe_float(_pick(lm, "total_floors"))
+        age_f = _safe_float(_pick(lm, "property_age_years", "age_years"))
+
+        rec: Dict[str, Any] = {
+            "row_num": idx,
+            "raw_city": city_str,
+            "raw_locality": loc_str,
+            "district_name": str(_pick(lm, "district", "district_name") or "").strip() or None,
+            "source_record_id": str(src_rec_id).strip() if src_rec_id is not None else None,
+            "property_segment": str(_pick(lm, "property_segment", "segment") or "residential").strip().lower(),
+            "property_type": prop_type,
+            "title": str(_pick(lm, "title", "project_name") or f"{prop_type.title()} Listing in {loc_str or city_str}")[:240],
+            "asking_price_inr": price_inr,
+            "built_up_area_sqft": built_up,
+            "carpet_area_sqft": carpet,
+            "price_per_sqft_inr": ppsf,
+            "bedrooms": int(bed_f) if bed_f is not None else None,
+            "bathrooms": int(bath_f) if bath_f is not None else (int(bed_f) if bed_f is not None else 2),
+            "property_age_years": float(age_f) if age_f is not None else 0.0,
+            "floor_number": int(floor_f) if floor_f is not None else 1,
+            "total_floors": int(total_fl_f) if total_fl_f is not None else 4,
+            "condition": str(_pick(lm, "condition") or "good").strip().lower(),
+            "event_timestamp": ev_ts,
+            "period_date": ev_date,
+            "publication_timestamp": pub_ts,
+            "raw_payload": dict(row),
+            **prov,
+        }
+        rec["record_hash"] = _row_hash(
+            {
+                "kind": "property_listing",
+                "city": city_str.lower(),
+                "locality": loc_str.lower(),
+                "property_type": prop_type,
+                "asking_price_inr": price_inr,
+                "built_up_area_sqft": built_up,
+                "bedrooms": rec["bedrooms"],
+                "event_date": str(ev_date),
+                "source_record_id": rec["source_record_id"],
+            }
+        )
+        parsed.append(rec)
+    return parsed
+
+
+def parse_transaction_rows(
+    raw_rows: List[Dict[str, Any]],
+    source_ref: str,
+    is_fixture: bool = False,
+) -> List[Dict[str, Any]]:
+    """Normalizes authorized CSV/JSON/XLSX registered sale deed rows into Transaction candidates."""
+    parsed: List[Dict[str, Any]] = []
+    for idx, row in enumerate(raw_rows, start=1):
+        lm = _lower_key_map(row)
+        area_unit = str(_pick(lm, "area_unit", "measurement_unit", "unit") or "sqft")
+        built_up_raw = _safe_float(_pick(lm, "built_up_area_sqft", "built_up_area", "area_sqft", "area"))
+        built_up = convert_area_to_sqft(built_up_raw, area_unit) if built_up_raw is not None else None
+        carpet_raw = _safe_float(_pick(lm, "carpet_area_sqft", "carpet_area"))
+        carpet = convert_area_to_sqft(carpet_raw, area_unit) if carpet_raw is not None else None
+
+        raw_price = _pick(lm, "registered_price_inr", "consideration_inr", "sale_price_inr", "price_inr", "price")
+        price_inr = normalize_indian_currency_to_inr(raw_price) if raw_price is not None else None
+        if price_inr is None:
+            price_inr = _safe_float(raw_price)
+        ppsf = _safe_float(_pick(lm, "price_per_sqft_inr", "price_per_sqft", "psf"))
+        if ppsf is None and price_inr and built_up and built_up > 0:
+            ppsf = round(price_inr / built_up, 2)
+
+        reg_date = normalize_period_date(_pick(lm, "registration_date", "deed_date", "observation_date", "period_date", "date"))
+        pub_date = normalize_period_date(_pick(lm, "publication_date", "release_date"))
+        prop_type = normalize_property_type(str(_pick(lm, "property_type", "property_category") or "apartment"))
+        prov = _row_provenance_fields(lm, source_ref, is_fixture, default_origin="official_registration_extract")
+        city_str = str(_pick(lm, "city", "city_name") or "").strip()
+        loc_str = str(_pick(lm, "locality", "locality_name", "village", "sub_registrar_zone") or "").strip()
+        src_rec_id = _pick(lm, "source_record_id", "deed_number", "document_no", "transaction_id", "id")
+
+        rec: Dict[str, Any] = {
+            "row_num": idx,
+            "raw_city": city_str,
+            "raw_locality": loc_str,
+            "district_name": str(_pick(lm, "district", "district_name") or "").strip() or None,
+            "source_record_id": str(src_rec_id).strip() if src_rec_id is not None else None,
+            "property_segment": str(_pick(lm, "property_segment", "segment") or "residential").strip().lower(),
+            "property_type": prop_type,
+            "registered_price_inr": price_inr,
+            "built_up_area_sqft": built_up,
+            "carpet_area_sqft": carpet,
+            "price_per_sqft_inr": ppsf,
+            "registration_date": reg_date,
+            "period_date": reg_date,
+            "publication_date": pub_date,
+            "raw_payload": dict(row),
+            **prov,
+        }
+        rec["record_hash"] = _row_hash(
+            {
+                "kind": "transaction",
+                "city": city_str.lower(),
+                "locality": loc_str.lower(),
+                "property_type": prop_type,
+                "registered_price_inr": price_inr,
+                "built_up_area_sqft": built_up,
+                "registration_date": str(reg_date),
+                "source_record_id": rec["source_record_id"],
+            }
+        )
+        parsed.append(rec)
+    return parsed
+
+
+def parse_market_observation_rows(
+    raw_rows: List[Dict[str, Any]],
+    source_ref: str,
+    is_fixture: bool = False,
+) -> List[Dict[str, Any]]:
+    """Normalizes authorized CSV/JSON/XLSX locality-period observation rows into MarketObservation candidates."""
+    parsed: List[Dict[str, Any]] = []
+    for idx, row in enumerate(raw_rows, start=1):
+        lm = _lower_key_map(row)
+        pdate = normalize_period_date(_pick(lm, "period_date", "observation_date", "month", "date"))
+        pub_date = normalize_period_date(_pick(lm, "publication_date", "release_date"))
+        obs_type = str(_pick(lm, "observation_type") or "asking_price").strip().lower()
+        prop_cat = normalize_property_type(str(_pick(lm, "property_category", "property_type") or "apartment"))
+        prov = _row_provenance_fields(lm, source_ref, is_fixture, default_origin="licensed_partner_feed")
+        city_str = str(_pick(lm, "city", "city_name") or "").strip()
+        loc_str = str(_pick(lm, "locality", "locality_name") or "").strip()
+        src_rec_id = _pick(lm, "source_record_id", "observation_id", "id")
+
+        parsed.append(
+            {
+                "row_num": idx,
+                "raw_city": city_str,
+                "raw_locality": loc_str,
+                "district_name": str(_pick(lm, "district", "district_name") or "").strip() or None,
+                "source_record_id": str(src_rec_id).strip() if src_rec_id is not None else None,
+                "property_segment": str(_pick(lm, "property_segment", "segment") or "residential").strip().lower(),
+                "property_category": prop_cat,
+                "observation_type": obs_type,
+                "period_date": pdate,
+                "publication_date": pub_date,
+                "median_price_sqft_inr": _safe_float(_pick(lm, "median_price_sqft_inr", "median_psf", "price_per_sqft_inr")),
+                "p25_price_sqft_inr": _safe_float(_pick(lm, "p25_price_sqft_inr", "p25_psf")),
+                "p75_price_sqft_inr": _safe_float(_pick(lm, "p75_price_sqft_inr", "p75_psf")),
+                "listing_count": int(_safe_float(_pick(lm, "listing_count")) or 0),
+                "transaction_count": int(_safe_float(_pick(lm, "transaction_count")) or 0),
+                "yoy_change_pct": _safe_float(_pick(lm, "yoy_change_pct")),
+                "qoq_change_pct": _safe_float(_pick(lm, "qoq_change_pct")),
+                "raw_payload": dict(row),
+                **prov,
+            }
+        )
+    return parsed
+
+
+def parse_rental_observation_rows(
+    raw_rows: List[Dict[str, Any]],
+    source_ref: str,
+    is_fixture: bool = False,
+) -> List[Dict[str, Any]]:
+    """Normalizes authorized CSV/JSON/XLSX residential/commercial rent rows into RentalObservation candidates."""
+    parsed: List[Dict[str, Any]] = []
+    for idx, row in enumerate(raw_rows, start=1):
+        lm = _lower_key_map(row)
+        pdate = normalize_period_date(_pick(lm, "period_date", "observation_date", "month", "date"))
+        pub_date = normalize_period_date(_pick(lm, "publication_date", "release_date"))
+        obs_type = str(_pick(lm, "observation_type") or "rental_asking").strip().lower()
+        prop_cat = normalize_property_type(str(_pick(lm, "property_category", "property_type") or "apartment"))
+        prov = _row_provenance_fields(lm, source_ref, is_fixture, default_origin="licensed_partner_feed")
+        city_str = str(_pick(lm, "city", "city_name") or "").strip()
+        loc_str = str(_pick(lm, "locality", "locality_name") or "").strip()
+        src_rec_id = _pick(lm, "source_record_id", "rental_id", "id")
+
+        raw_rent = _pick(lm, "monthly_rent_inr", "monthly_rent", "rent_inr")
+        monthly_rent = normalize_indian_currency_to_inr(raw_rent) if raw_rent is not None else None
+        if monthly_rent is None:
+            monthly_rent = _safe_float(raw_rent)
+
+        parsed.append(
+            {
+                "row_num": idx,
+                "raw_city": city_str,
+                "raw_locality": loc_str,
+                "district_name": str(_pick(lm, "district", "district_name") or "").strip() or None,
+                "source_record_id": str(src_rec_id).strip() if src_rec_id is not None else None,
+                "property_segment": str(_pick(lm, "property_segment", "segment") or "residential").strip().lower(),
+                "property_category": prop_cat,
+                "observation_type": obs_type,
+                "period_date": pdate,
+                "publication_date": pub_date,
+                "monthly_rent_inr": monthly_rent,
+                "rent_per_sqft_inr": _safe_float(_pick(lm, "rent_per_sqft_inr", "rent_psf", "rent_per_sqft")),
+                "sample_count": int(_safe_float(_pick(lm, "sample_count")) or 1),
+                "raw_payload": dict(row),
+                **prov,
             }
         )
     return parsed

@@ -61,9 +61,21 @@ def compute_data_trust_and_provenance_report(db: Session) -> Dict[str, Any]:
         .scalar()
         or 0
     )
+    synth_asking_obs = (
+        db.query(func.count(MarketObservation.id))
+        .filter(MarketObservation.observation_type == "asking_price", MarketObservation.is_synthetic.is_(True))
+        .scalar()
+        or 0
+    )
     reg_obs = (
         db.query(func.count(MarketObservation.id))
         .filter(MarketObservation.observation_type == "registered_transaction")
+        .scalar()
+        or 0
+    )
+    synth_reg_obs = (
+        db.query(func.count(MarketObservation.id))
+        .filter(MarketObservation.observation_type == "registered_transaction", MarketObservation.is_synthetic.is_(True))
         .scalar()
         or 0
     )
@@ -72,6 +84,8 @@ def compute_data_trust_and_provenance_report(db: Session) -> Dict[str, Any]:
     synth_indices = db.query(func.count(MarketIndex.id)).filter(MarketIndex.is_synthetic.is_(True)).scalar() or 0
     total_rentals = db.query(func.count(RentalObservation.id)).scalar() or 0
     synth_rentals = db.query(func.count(RentalObservation.id)).filter(RentalObservation.is_synthetic.is_(True)).scalar() or 0
+    latest_rental_period = db.query(func.max(RentalObservation.period_date)).scalar()
+    latest_rental_collect = db.query(func.max(RentalObservation.collection_timestamp)).scalar()
     total_cpi = (
         db.query(func.count(EconomicIndicator.id))
         .filter(EconomicIndicator.indicator_code.like("MOSPI_CPI_%"))
@@ -83,6 +97,16 @@ def compute_data_trust_and_provenance_report(db: Session) -> Dict[str, Any]:
         .filter(EconomicIndicator.indicator_code.like("MOSPI_CPI_%"), EconomicIndicator.is_synthetic.is_(True))
         .scalar()
         or 0
+    )
+    latest_cpi_period = (
+        db.query(func.max(EconomicIndicator.period_date))
+        .filter(EconomicIndicator.indicator_code.like("MOSPI_CPI_%"), EconomicIndicator.is_synthetic.is_(False))
+        .scalar()
+    )
+    latest_cpi_collect = (
+        db.query(func.max(EconomicIndicator.collection_timestamp))
+        .filter(EconomicIndicator.indicator_code.like("MOSPI_CPI_%"), EconomicIndicator.is_synthetic.is_(False))
+        .scalar()
     )
     quarantined_table_cnt = db.query(func.count(QuarantinedRecord.id)).scalar() or 0
 
@@ -473,26 +497,26 @@ def compute_data_trust_and_provenance_report(db: Session) -> Dict[str, Any]:
             "measurement_type": "Asking Listing Prices",
             "category": "asking_prices",
             "record_count": total_listings + asking_obs,
-            "verified_count": (total_listings - synth_listings),
-            "synthetic_count": synth_listings + asking_obs,
+            "verified_count": (total_listings - synth_listings) + (asking_obs - synth_asking_obs),
+            "synthetic_count": synth_listings + synth_asking_obs,
             "latest_observation_date": latest_obs_period.isoformat() if latest_obs_period else (
                 latest_listing_event.date().isoformat() if latest_listing_event else None
             ),
             "latest_collection_timestamp": latest_obs_collect.isoformat() if latest_obs_collect else (
                 latest_listing_collect.isoformat() if latest_listing_collect else None
             ),
-            "source_attribution": "PROPHECY Synthetic Demonstration Generator (Licensed Listings API adapter unconfigured)",
+            "source_attribution": "PROPHECY Synthetic Demonstration Generator (Licensed Listings API adapter unconfigured)" if (total_listings - synth_listings) + (asking_obs - synth_asking_obs) == 0 else "Verified Partner / Authorized Listing & Observation Feeds + Synthetic Baseline",
             "usage_boundary": "Reflects seller asking levels; never conflated with registered deed prices.",
         },
         {
             "measurement_type": "Registered Transaction Prices",
             "category": "registered_transactions",
             "record_count": total_txns + reg_obs,
-            "verified_count": (total_txns - synth_txns),
-            "synthetic_count": synth_txns + reg_obs,
+            "verified_count": (total_txns - synth_txns) + (reg_obs - synth_reg_obs),
+            "synthetic_count": synth_txns + synth_reg_obs,
             "latest_observation_date": latest_txn_date.isoformat() if latest_txn_date else None,
             "latest_collection_timestamp": latest_txn_collect.isoformat() if latest_txn_collect else None,
-            "source_attribution": "PROPHECY Synthetic Demonstration Generator (State registration feeds pending)",
+            "source_attribution": "PROPHECY Synthetic Demonstration Generator (State registration feeds pending)" if (total_txns - synth_txns) + (reg_obs - synth_reg_obs) == 0 else "Verified Registered Deed & Locality Observation Extracts + Synthetic Baseline",
             "usage_boundary": "Stored separately in transactions & registered_transaction series.",
         },
         {
@@ -512,8 +536,8 @@ def compute_data_trust_and_provenance_report(db: Session) -> Dict[str, Any]:
             "record_count": total_rentals,
             "verified_count": total_rentals - synth_rentals,
             "synthetic_count": synth_rentals,
-            "latest_observation_date": None,
-            "latest_collection_timestamp": None,
+            "latest_observation_date": latest_rental_period.isoformat() if latest_rental_period else None,
+            "latest_collection_timestamp": latest_rental_collect.isoformat() if latest_rental_collect else None,
             "source_attribution": "Commercial / Licensed Rental Feeds (rental_observations table)",
             "usage_boundary": "Strictly isolated from capital sale prices and MoSPI CPI Housing indices.",
         },
@@ -523,8 +547,8 @@ def compute_data_trust_and_provenance_report(db: Session) -> Dict[str, Any]:
             "record_count": total_cpi,
             "verified_count": total_cpi - synth_cpi,
             "synthetic_count": synth_cpi,
-            "latest_observation_date": None,
-            "latest_collection_timestamp": None,
+            "latest_observation_date": latest_cpi_period.isoformat() if latest_cpi_period else None,
+            "latest_collection_timestamp": latest_cpi_collect.isoformat() if latest_cpi_collect else None,
             "source_attribution": "Ministry of Statistics & Programme Implementation (MOSPI CPI Housing)",
             "usage_boundary": "Macro dwelling inflation index; never used as property valuation or rental yield targets.",
         },
@@ -587,13 +611,18 @@ def compute_data_trust_and_provenance_report(db: Session) -> Dict[str, Any]:
             "total_transactions": total_txns,
             "synthetic_transactions": synth_txns,
             "real_transactions": total_txns - synth_txns,
+            "verified_transactions": total_txns - synth_txns,
             "total_market_observations": total_obs,
+            "verified_market_observations": total_obs - synth_obs,
+            "synthetic_market_observations": synth_obs,
             "asking_observations": asking_obs,
             "registered_observations": reg_obs,
             "quarantined_records_logged": max(quarantined_cnt, quarantined_table_cnt),
             "quarantined_table_records": quarantined_table_cnt,
             "verified_official_indices": total_indices - synth_indices,
             "rental_observations_count": total_rentals,
+            "verified_rental_observations": total_rentals - synth_rentals,
+            "synthetic_rental_observations": synth_rentals,
             "cpi_housing_indicators_count": total_cpi,
             "inconsistent_records_detected": inconsistency_total,
             "open_data_quality_anomalies": open_dq_anomalies,

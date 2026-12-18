@@ -22,10 +22,21 @@ interface DataHealthResponse {
     duplicate_listings_flagged?: number;
     stale_listings_flagged?: number;
     total_transactions?: number;
+    synthetic_transactions?: number;
+    real_transactions?: number;
+    verified_transactions?: number;
     total_market_observations?: number;
+    verified_market_observations?: number;
+    synthetic_market_observations?: number;
     asking_observations?: number;
     registered_observations?: number;
     quarantined_records_logged?: number;
+    quarantined_table_records?: number;
+    verified_official_indices?: number;
+    rental_observations_count?: number;
+    verified_rental_observations?: number;
+    synthetic_rental_observations?: number;
+    cpi_housing_indicators_count?: number;
     inconsistent_records_detected?: number;
     open_data_quality_anomalies?: number;
     verified_official_sources?: number;
@@ -201,6 +212,40 @@ interface D3ReadinessResponse {
     quarantined_open_records: number;
     note: string;
   };
+  cities?: Array<{
+    city_id: number;
+    city_name: string;
+    state_name: string;
+    official_hpi_city_rows: number;
+    state_economic_indicators: number;
+    historical_months_verified: number;
+    freshness_status: string;
+    coverage_classification: string;
+    training_eligibility_status: string;
+    real_data_training_ready: boolean;
+    primary_blocker: string;
+  }>;
+}
+
+interface ManualPreviewResponse {
+  outcome_status: string;
+  source_slug: string;
+  dataset_key: string;
+  dataset_type?: string | null;
+  file_path?: string;
+  file_name?: string;
+  sha256_checksum?: string;
+  headers?: string[];
+  preview_rows?: Array<Record<string, unknown>>;
+  records_fetched?: number;
+  estimated_accepted?: number;
+  estimated_deduplicated?: number;
+  estimated_quarantined?: number;
+  estimated_conflicting?: number;
+  sample_issues?: Array<{ entity_type: string; source_record_id: string | null; reason: string }>;
+  requires_confirmation?: boolean;
+  preview_token?: string;
+  error?: string | null;
 }
 
 function verTone(status?: string): "emerald" | "amber" | "teal" | "slate" {
@@ -228,6 +273,15 @@ export const DataReliabilityModule: React.FC<{ user: AuthUser | null }> = ({ use
   const [covTab, setCovTab] = useState<"cities" | "localities">("cities");
   const [covSearch, setCovSearch] = useState("");
   const [covStatus, setCovStatus] = useState("");
+
+  const [impSourceSlug, setImpSourceSlug] = useState("licensed_listings_api");
+  const [impDatasetKey, setImpDatasetKey] = useState("licensed_residential_listings_and_rentals");
+  const [impDatasetType, setImpDatasetType] = useState("property_listing");
+  const [impFileName, setImpFileName] = useState("");
+  const [impFileContent, setImpFileContent] = useState("");
+  const [impPreview, setImpPreview] = useState<ManualPreviewResponse | null>(null);
+  const [impResult, setImpResult] = useState<string | null>(null);
+  const [impBusy, setImpBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -266,6 +320,75 @@ export const DataReliabilityModule: React.FC<{ user: AuthUser | null }> = ({ use
       setSyncMsg(`Sync requires Analyst/Admin role: ${(e as Error).message}`);
     }
   };
+
+  const handleImportFileSelect = (file: File | null) => {
+    if (!file) return;
+    setImpFileName(file.name);
+    setImpPreview(null);
+    setImpResult(null);
+    const reader = new FileReader();
+    reader.onload = () => setImpFileContent(String(reader.result || ""));
+    reader.readAsText(file);
+  };
+
+  const runImportPreview = async () => {
+    setImpBusy(true);
+    setImpResult(null);
+    try {
+      const res = await apiFetch<ManualPreviewResponse>("/system/d3/manual-import/preview", {
+        method: "POST",
+        body: JSON.stringify({
+          source_slug: impSourceSlug,
+          dataset_key: impDatasetKey,
+          dataset_type: impDatasetType,
+          file_name: impFileName || "upload.csv",
+          file_content: impFileContent,
+        }),
+      });
+      setImpPreview(res);
+    } catch (e) {
+      setImpResult(`Preview error: ${(e as Error).message}`);
+    } finally {
+      setImpBusy(false);
+    }
+  };
+
+  const runImportConfirm = async () => {
+    if (!impPreview?.preview_token || !impPreview?.file_path) return;
+    setImpBusy(true);
+    try {
+      const res = await apiFetch<Record<string, unknown>>("/system/d3/manual-import/confirm", {
+        method: "POST",
+        body: JSON.stringify({
+          source_slug: impPreview.source_slug,
+          dataset_key: impPreview.dataset_key,
+          dataset_type: impPreview.dataset_type || impDatasetType,
+          file_path: impPreview.file_path,
+          confirmed: true,
+          preview_token: impPreview.preview_token,
+        }),
+      });
+      setImpResult(
+        `Ingestion ${String(res.outcome_status)}: fetched=${String(res.records_fetched ?? 0)}, accepted=${String(
+          res.records_accepted ?? 0
+        )}, quarantined=${String(res.records_quarantined ?? 0)}, dedup=${String(res.records_deduplicated ?? 0)}`
+      );
+      setImpPreview(null);
+      await load();
+    } catch (e) {
+      setImpResult(`Confirmation failed: ${(e as Error).message}`);
+    } finally {
+      setImpBusy(false);
+    }
+  };
+
+  const d3ByCity = useMemo(() => {
+    const m = new Map<number, NonNullable<D3ReadinessResponse["cities"]>[number]>();
+    for (const c of d3Readiness?.cities || []) {
+      m.set(c.city_id, c);
+    }
+    return m;
+  }, [d3Readiness]);
 
   const filteredCities = useMemo(() => {
     const list = data?.city_coverage || [];
@@ -388,6 +511,67 @@ export const DataReliabilityModule: React.FC<{ user: AuthUser | null }> = ({ use
           }
           icon={<Clock className="w-4 h-4" />}
         />
+      </div>
+
+      {/* D3.9 A-G Separated Data Provenance Ledger */}
+      <div className="bg-navy-900 border border-slate-800 rounded-lg p-4 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-slate-100">
+            Separated Data Category Ledger (Official Aggregate vs Verified Unit vs Synthetic vs Quarantined)
+          </h2>
+          <span className="text-[11px] text-slate-400">
+            RBI HPI and MoSPI CPI are aggregate macro indices and never satisfy verified unit thresholds
+          </span>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 text-xs">
+          <div className="p-2.5 rounded bg-navy-950 border border-sky-800/50">
+            <div className="text-[11px] text-slate-400">A. Official Aggregate</div>
+            <div className="font-mono text-sm font-semibold text-sky-300 mt-0.5 tabular-nums">
+              {((inv.verified_official_indices ?? 0) + (inv.cpi_housing_indicators_count ?? 0)).toLocaleString()}
+            </div>
+            <div className="text-[10px] text-slate-500">HPI: {inv.verified_official_indices ?? 0} • CPI: {inv.cpi_housing_indicators_count ?? 0}</div>
+          </div>
+          <div className="p-2.5 rounded bg-navy-950 border border-emerald-800/40">
+            <div className="text-[11px] text-slate-400">B. Verified Listings</div>
+            <div className="font-mono text-sm font-semibold text-emerald-300 mt-0.5 tabular-nums">{inv.real_listings ?? 0}</div>
+            <div className="text-[10px] text-slate-500">property_listings</div>
+          </div>
+          <div className="p-2.5 rounded bg-navy-950 border border-emerald-800/40">
+            <div className="text-[11px] text-slate-400">C. Verified Transactions</div>
+            <div className="font-mono text-sm font-semibold text-emerald-300 mt-0.5 tabular-nums">
+              {inv.verified_transactions ?? inv.real_transactions ?? 0}
+            </div>
+            <div className="text-[10px] text-slate-500">registered deeds</div>
+          </div>
+          <div className="p-2.5 rounded bg-navy-950 border border-emerald-800/40">
+            <div className="text-[11px] text-slate-400">D. Verified Market Obs</div>
+            <div className="font-mono text-sm font-semibold text-emerald-300 mt-0.5 tabular-nums">
+              {inv.verified_market_observations ?? 0}
+            </div>
+            <div className="text-[10px] text-slate-500">locality series</div>
+          </div>
+          <div className="p-2.5 rounded bg-navy-950 border border-emerald-800/40">
+            <div className="text-[11px] text-slate-400">E. Verified Rentals</div>
+            <div className="font-mono text-sm font-semibold text-emerald-300 mt-0.5 tabular-nums">
+              {inv.verified_rental_observations ?? inv.rental_observations_count ?? 0}
+            </div>
+            <div className="text-[10px] text-slate-500">rental leases</div>
+          </div>
+          <div className="p-2.5 rounded bg-navy-950 border border-amber-800/40">
+            <div className="text-[11px] text-slate-400">F. Synthetic Demo</div>
+            <div className="font-mono text-sm font-semibold text-amber-300 mt-0.5 tabular-nums">
+              {((inv.synthetic_listings ?? 0) + (inv.synthetic_transactions ?? 0) + (inv.synthetic_market_observations ?? 0)).toLocaleString()}
+            </div>
+            <div className="text-[10px] text-slate-500">demo-only baseline</div>
+          </div>
+          <div className="p-2.5 rounded bg-navy-950 border border-rose-800/40">
+            <div className="text-[11px] text-slate-400">G. Quarantined</div>
+            <div className="font-mono text-sm font-semibold text-rose-300 mt-0.5 tabular-nums">
+              {(inv.quarantined_table_records ?? inv.quarantined_records_logged ?? 0).toLocaleString()}
+            </div>
+            <div className="text-[10px] text-slate-500">rejected / blocked</div>
+          </div>
+        </div>
       </div>
 
       {/* Documented Scoring Methodology */}
@@ -675,6 +859,102 @@ export const DataReliabilityModule: React.FC<{ user: AuthUser | null }> = ({ use
             — requires explicit registered <span className="font-mono">source_slug</span> +{" "}
             <span className="font-mono">dataset_key</span> and verified licence approval before ingestion.
           </div>
+
+          {/* D3.9 Controlled Manual Property-Level Import (Preview -> Confirm) */}
+          <div className="border-t border-slate-800 pt-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-slate-200">
+                Controlled Property-Level Dataset Import (Preview &amp; Explicit Confirmation Required)
+              </div>
+              <span className="text-[11px] text-slate-400">
+                Enforces schema, provenance, geo mapping, dedup, and licence gates
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
+              <select
+                aria-label="Import Source"
+                value={impSourceSlug}
+                onChange={(e) => setImpSourceSlug(e.target.value)}
+                className="bg-navy-950 border border-slate-700 rounded px-2 py-1.5 text-slate-100"
+              >
+                {sources.map((s) => (
+                  <option key={s.slug} value={s.slug}>{s.name} ({s.slug})</option>
+                ))}
+              </select>
+              <select
+                aria-label="Import Dataset"
+                value={impDatasetKey}
+                onChange={(e) => setImpDatasetKey(e.target.value)}
+                className="bg-navy-950 border border-slate-700 rounded px-2 py-1.5 text-slate-100"
+              >
+                {(officialDatasets?.datasets || []).map((d) => (
+                  <option key={d.dataset_key} value={d.dataset_key}>
+                    {d.dataset_key} [{d.license_status}]
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Import Dataset Type"
+                value={impDatasetType}
+                onChange={(e) => setImpDatasetType(e.target.value)}
+                className="bg-navy-950 border border-slate-700 rounded px-2 py-1.5 text-slate-100"
+              >
+                <option value="property_listing">Property Listings (asking)</option>
+                <option value="transaction">Registered Deeds (transaction)</option>
+                <option value="market_observation">Locality Market Observations</option>
+                <option value="rental_observation">Rental Observations</option>
+              </select>
+              <input
+                type="file"
+                aria-label="Upload CSV or JSON dataset"
+                accept=".csv,.json"
+                onChange={(e) => handleImportFileSelect(e.target.files?.[0] || null)}
+                className="bg-navy-950 border border-slate-700 rounded px-2 py-1 text-[11px] text-slate-300"
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <button
+                type="button"
+                disabled={!user || user.role === "viewer" || !impFileContent || impBusy}
+                onClick={runImportPreview}
+                className="px-3 py-1.5 rounded bg-sky-700 hover:bg-sky-600 disabled:opacity-40 text-white font-medium"
+              >
+                Preview &amp; Validate
+              </button>
+              {impPreview?.requires_confirmation && impPreview?.preview_token && (
+                <button
+                  type="button"
+                  disabled={!user || user.role === "viewer" || impBusy || impPreview.outcome_status !== "preview_ready"}
+                  onClick={runImportConfirm}
+                  className="px-3 py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 disabled:opacity-40 text-white font-medium"
+                >
+                  Confirm &amp; Execute Ingestion
+                </button>
+              )}
+              {!user || user.role === "viewer" ? (
+                <span className="text-[11px] text-slate-500">Analyst or Admin login required to preview/confirm imports.</span>
+              ) : null}
+            </div>
+            {impResult && (
+              <div className="p-2 rounded bg-navy-950 border border-slate-700 text-[11px] font-mono text-slate-200">{impResult}</div>
+            )}
+            {impPreview && (
+              <div className="p-2.5 rounded bg-navy-950 border border-slate-700 text-[11px] space-y-1">
+                <div className="font-mono text-slate-200">
+                  Preview status: <span className="text-teal-300">{impPreview.outcome_status}</span> • File: {impPreview.file_name} •
+                  Accepted est: <span className="text-emerald-300">{impPreview.estimated_accepted ?? 0}</span> • Quarantined est:{" "}
+                  <span className="text-rose-300">{impPreview.estimated_quarantined ?? 0}</span> • Dedup est:{" "}
+                  <span className="text-slate-300">{impPreview.estimated_deduplicated ?? 0}</span>
+                </div>
+                {impPreview.error && <div className="text-rose-300">{impPreview.error}</div>}
+                {impPreview.sample_issues && impPreview.sample_issues.length > 0 && (
+                  <div className="text-amber-300">
+                    Sample rejections: {impPreview.sample_issues.map((x) => `${x.source_record_id || x.entity_type}: ${x.reason}`).join(" | ")}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -744,40 +1024,56 @@ export const DataReliabilityModule: React.FC<{ user: AuthUser | null }> = ({ use
               <thead className="text-slate-400 border-b border-slate-800 sticky top-0 bg-navy-900">
                 <tr>
                   <th className="py-2 pr-3">City / State</th>
-                  <th className="py-2 pr-3">Availability</th>
+                  <th className="py-2 pr-3">Availability &amp; Model Gate</th>
                   <th className="py-2 pr-3 text-right">Asking / Reg Months</th>
                   <th className="py-2 pr-3 text-right">Verified / Demo Listings</th>
+                  <th className="py-2 pr-3 text-right">RBI HPI / MoSPI CPI</th>
                   <th className="py-2 pr-3">Obs Date &amp; Freshness</th>
-                  <th className="py-2">Missing Indicators</th>
+                  <th className="py-2">Blockers &amp; Missing Indicators</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60">
-                {filteredCities.map((c) => (
-                  <tr key={c.city_id}>
-                    <td className="py-2 pr-3 font-medium text-slate-200">
-                      {c.city_name} <span className="text-slate-500">({c.state_name})</span>
-                    </td>
-                    <td className="py-2 pr-3">
-                      <Badge
-                        label={c.data_availability_status.replace(/_/g, " ")}
-                        tone={c.data_availability_status === "demonstration_data_only" ? "amber" : "slate"}
-                      />
-                    </td>
-                    <td className="py-2 pr-3 text-right font-mono text-slate-300">
-                      {c.asking_months}m / {c.registered_months}m
-                    </td>
-                    <td className="py-2 pr-3 text-right font-mono text-slate-300">
-                      <span className="text-emerald-300">{c.verified_listings_count}</span> /{" "}
-                      <span className="text-amber-300">{c.synthetic_listings_count}</span>
-                    </td>
-                    <td className="py-2 pr-3 font-mono text-[11px] text-slate-400">
-                      {c.latest_observation_period || "—"} ({c.freshness_status})
-                    </td>
-                    <td className="py-2 text-[11px] text-slate-400">
-                      {c.missing_dimensions.slice(0, 3).join(", ")}
-                    </td>
-                  </tr>
-                ))}
+                {filteredCities.map((c) => {
+                  const d3c = d3ByCity.get(c.city_id);
+                  return (
+                    <tr key={c.city_id}>
+                      <td className="py-2 pr-3 font-medium text-slate-200">
+                        {c.city_name} <span className="text-slate-500">({c.state_name})</span>
+                      </td>
+                      <td className="py-2 pr-3 space-y-1">
+                        <Badge
+                          label={c.data_availability_status.replace(/_/g, " ")}
+                          tone={c.data_availability_status === "demonstration_data_only" ? "amber" : "slate"}
+                        />
+                        {d3c && (
+                          <div className="text-[10px] font-mono text-slate-400">
+                            {d3c.real_data_training_ready ? (
+                              <span className="text-emerald-300">READY ({d3c.historical_months_verified}m)</span>
+                            ) : (
+                              <span>{d3c.training_eligibility_status} ({d3c.historical_months_verified}m/24m)</span>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-2 pr-3 text-right font-mono text-slate-300">
+                        {c.asking_months}m / {c.registered_months}m
+                      </td>
+                      <td className="py-2 pr-3 text-right font-mono text-slate-300">
+                        <span className="text-emerald-300">{c.verified_listings_count}</span> /{" "}
+                        <span className="text-amber-300">{c.synthetic_listings_count}</span>
+                      </td>
+                      <td className="py-2 pr-3 text-right font-mono text-[11px] text-sky-300">
+                        {d3c ? `${d3c.official_hpi_city_rows} / ${d3c.state_economic_indicators}` : "—"}
+                      </td>
+                      <td className="py-2 pr-3 font-mono text-[11px] text-slate-400">
+                        {c.latest_observation_period || "—"} ({c.freshness_status})
+                      </td>
+                      <td className="py-2 text-[11px] text-slate-400">
+                        {d3c ? d3c.primary_blocker : c.missing_dimensions.slice(0, 3).join(", ")}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           ) : (
