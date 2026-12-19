@@ -123,10 +123,10 @@ def upgrade() -> None:
                 SET authorization_review_status = 'approved',
                     approved_by_email = 'system-d3-baseline@prophecy.ai',
                     approved_at = COALESCE(last_verified_at, CURRENT_TIMESTAMP),
-                    allow_storage = 1,
-                    allow_commercial_use = 0,
+                    allow_storage = TRUE,
+                    allow_commercial_use = FALSE,
                     licensing_evidence_summary = 'Pre-Stage-2.1.1 baseline official authority authorization (D2/D3 registry)'
-                WHERE approved_for_ingestion = 1
+                WHERE approved_for_ingestion = TRUE
                   AND license_status = 'verified'
                   AND source_classification LIKE 'official_%'
                   AND authorization_review_status = 'unreviewed'
@@ -145,8 +145,8 @@ def upgrade() -> None:
                     od.id,
                     'system-d3-baseline@prophecy.ai',
                     'baseline_seed',
-                    1,
-                    0,
+                    TRUE,
+                    FALSE,
                     od.license_status,
                     COALESCE(od.dataset_url, 'D2/D3 official registry'),
                     'Baseline official authority dataset grandfathered during Stage 2.1.1 migration.',
