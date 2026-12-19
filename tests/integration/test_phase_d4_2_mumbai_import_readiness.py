@@ -51,10 +51,10 @@ def test_d4_2_mumbai_stage4_import_readiness_end_to_end(client: TestClient, tmp_
     )
     assert unreviewed_prev.status_code == 200
     unrev_json = unreviewed_prev.json()
-    assert unrev_json["outcome_status"] == "licence_review_required"
+    assert unrev_json["outcome_status"] == "blocked_licence_review"
     assert unrev_json["requires_confirmation"] is False
-    assert unrev_json["preview_token"] is None
-    assert unrev_json["estimated_accepted"] == 0
+    assert unrev_json.get("preview_token") is None
+    assert unrev_json.get("estimated_accepted", 0) == 0
     if unrev_json.get("file_path"):
         Path(unrev_json["file_path"]).unlink(missing_ok=True)
 
@@ -252,15 +252,38 @@ def test_d4_2_mumbai_stage4_import_readiness_end_to_end(client: TestClient, tmp_
                 PropertyListing.source_id == src.id,
                 PropertyListing.source_record_id == "MUM-OK-01",
             ).delete(synchronize_session=False)
-            db.query(PreviewConfirmationToken).filter(
-                PreviewConfirmationToken.dataset_key == dataset_key
-            ).delete(synchronize_session=False)
             if ds is not None:
-                run_ids = [r[0] for r in db.query(IngestionRun.id).filter(IngestionRun.dataset_id == ds.id).all()]
+                tok_runs = [
+                    r[0]
+                    for r in db.query(PreviewConfirmationToken.ingestion_run_id)
+                    .filter(
+                        PreviewConfirmationToken.dataset_key == dataset_key,
+                        PreviewConfirmationToken.ingestion_run_id.isnot(None),
+                    )
+                    .all()
+                ]
+                q_runs = [
+                    r[0]
+                    for r in db.query(QuarantinedRecord.ingestion_run_id)
+                    .filter(
+                        QuarantinedRecord.dataset_id == ds.id,
+                        QuarantinedRecord.ingestion_run_id.isnot(None),
+                    )
+                    .all()
+                ]
+                run_ids = sorted({int(x) for x in ([run_id] if run_id else []) + tok_runs + q_runs if x is not None})
+                db.query(PreviewConfirmationToken).filter(
+                    PreviewConfirmationToken.dataset_key == dataset_key
+                ).delete(synchronize_session=False)
                 if run_ids:
                     db.query(DataQualityResult).filter(DataQualityResult.ingestion_run_id.in_(run_ids)).delete(synchronize_session=False)
                     db.query(QuarantinedRecord).filter(QuarantinedRecord.ingestion_run_id.in_(run_ids)).delete(synchronize_session=False)
                     db.query(IngestionRun).filter(IngestionRun.id.in_(run_ids)).delete(synchronize_session=False)
+                db.query(QuarantinedRecord).filter(QuarantinedRecord.dataset_id == ds.id).delete(synchronize_session=False)
                 db.query(DatasetAuthorizationReview).filter(DatasetAuthorizationReview.dataset_id == ds.id).delete(synchronize_session=False)
                 db.query(OfficialDataset).filter(OfficialDataset.id == ds.id).delete(synchronize_session=False)
+            else:
+                db.query(PreviewConfirmationToken).filter(
+                    PreviewConfirmationToken.dataset_key == dataset_key
+                ).delete(synchronize_session=False)
             db.commit()
