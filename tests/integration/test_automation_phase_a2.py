@@ -362,7 +362,7 @@ def test_a2_alembic_upgrade_and_downgrade_preserving_a1_records():
         rev = conn.execute("SELECT version_num FROM alembic_version").fetchone()[0]
         a1_count = conn.execute("SELECT COUNT(*) FROM automation_jobs WHERE job_key='existing_a1_job'").fetchone()[0]
         conn.close()
-        assert rev == "f0a1b2c3d4e5"
+        assert rev == "f1a2b3c4d5e6"
         assert a1_count == 1
         assert {"automation_events", "automation_event_rules", "automation_workflows", "automation_workflow_runs"}.issubset(tables)
 

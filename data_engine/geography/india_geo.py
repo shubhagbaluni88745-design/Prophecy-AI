@@ -70,7 +70,7 @@ INDIA_LOCALITIES: List[Dict[str, Any]] = [
     {"city": "Gurugram", "name": "Sector 82 (New Gurugram)", "pin": "122004", "zone": "NH-48 Corridor", "lat": 28.3936, "lon": 76.9609, "base_psf": 10300, "growth_ann": 0.141, "coverage": 0.83, "status": "demonstration_data_only"},
     # Expansion partial-data placeholders (explicitly sparse / forecast unavailable)
     {"city": "Mumbai", "name": "Bandra West", "pin": "400050", "zone": "Western Suburbs", "lat": 19.0596, "lon": 72.8295, "base_psf": 54000, "growth_ann": 0.068, "coverage": 0.32, "status": "partial_data_available"},
-    {"city": "Mumbai", "name": "Thane West", "pin": "400601", "zone": "MMR Thane", "lat": 19.2183, "lon": 72.9781, "base_psf": 18200, "growth_ann": 0.082, "coverage": 0.35, "status": "partial_data_available"},
+    {"city": "Thane", "name": "Thane West", "pin": "400601", "zone": "MMR Thane", "lat": 19.2183, "lon": 72.9781, "base_psf": 18200, "growth_ann": 0.082, "coverage": 0.35, "status": "partial_data_available"},
     {"city": "Pune", "name": "Baner", "pin": "411045", "zone": "West Pune", "lat": 18.5590, "lon": 73.7868, "base_psf": 10400, "growth_ann": 0.095, "coverage": 0.28, "status": "partial_data_available"},
     {"city": "Bengaluru", "name": "Whitefield", "pin": "560066", "zone": "East Bengaluru", "lat": 12.9698, "lon": 77.7500, "base_psf": 11800, "growth_ann": 0.108, "coverage": 0.30, "status": "partial_data_available"},
 ]

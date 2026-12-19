@@ -175,6 +175,17 @@ def seed_geography_and_sources(db: Session) -> Dict[str, int]:
     for loc in INDIA_LOCALITIES:
         city = city_map[loc["city"]]
         existing = db.query(Locality).filter(Locality.city_id == city.id, Locality.name == loc["name"]).first()
+        if not existing and loc.get("pin"):
+            # Safely rehome previously misplaced seed locality (e.g., Thane West 400601 moved from Mumbai -> Thane)
+            misplaced = (
+                db.query(Locality)
+                .filter(Locality.name == loc["name"], Locality.pin_code == loc["pin"])
+                .first()
+            )
+            if misplaced is not None:
+                misplaced.city_id = city.id
+                misplaced.zone = loc["zone"]
+                existing = misplaced
         if not existing:
             existing = Locality(
                 city_id=city.id,
