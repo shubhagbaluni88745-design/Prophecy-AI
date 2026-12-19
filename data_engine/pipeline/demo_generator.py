@@ -506,6 +506,7 @@ def seed_synthetic_demo_data(db: Session) -> Dict[str, int]:
                     base_period="2022-Q1 = 100 (Synthetic Demo)",
                     yoy_change_pct=yoy,
                     validation_status="validated",
+                    verification_status="synthetic_baseline",
                     is_synthetic=True,
                     data_origin="synthetic_demo",
                 )
@@ -784,6 +785,7 @@ def seed_synthetic_demo_data(db: Session) -> Dict[str, int]:
                 period_date=p_date,
                 value=6.50 if m_back > 2 else 6.25,
                 unit="%",
+                verification_status="synthetic_baseline",
                 is_synthetic=True,
                 data_origin="synthetic_demo",
             )
@@ -797,6 +799,7 @@ def seed_synthetic_demo_data(db: Session) -> Dict[str, int]:
                 period_date=p_date,
                 value=round(3.1 + 0.15 * math.sin(m_back / 2.0), 2),
                 unit="% YoY",
+                verification_status="synthetic_baseline",
                 is_synthetic=True,
                 data_origin="synthetic_demo",
             )
