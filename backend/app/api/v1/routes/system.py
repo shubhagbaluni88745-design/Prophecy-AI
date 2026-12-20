@@ -298,8 +298,10 @@ def get_official_datasets(
     license_status: Optional[str] = Query(default=None),
     acquisition_status: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_optional_user),
 ):
     ensure_official_source_and_dataset_registry(db)
+    include_sensitive = bool(current_user is not None and current_user.role in {"analyst", "admin"})
     q = db.query(OfficialDataset).order_by(OfficialDataset.id.asc())
     if source_classification:
         q = q.filter(OfficialDataset.source_classification == source_classification)
@@ -342,7 +344,7 @@ def get_official_datasets(
                 "approved_for_ingestion": bool(d.approved_for_ingestion),
                 "is_ingestion_permitted": get_dataset_authorization_state(d)["permitted"],
                 "authorization_review_status": get_dataset_authorization_state(d)["authorization_review_status"],
-                "approved_by_email": get_dataset_authorization_state(d)["approved_by_email"],
+                "approved_by_email": get_dataset_authorization_state(d)["approved_by_email"] if include_sensitive else None,
                 "approved_at": get_dataset_authorization_state(d)["approved_at"],
                 "allow_storage": get_dataset_authorization_state(d)["allow_storage"],
                 "allow_commercial_use": get_dataset_authorization_state(d)["allow_commercial_use"],
@@ -353,7 +355,7 @@ def get_official_datasets(
                 "last_retrieved_at": d.last_retrieved_at.isoformat() if d.last_retrieved_at else None,
                 "last_verified_at": d.last_verified_at.isoformat() if d.last_verified_at else None,
                 "sha256_checksum": d.sha256_checksum,
-                "local_file_path": d.local_file_path,
+                "local_file_path": d.local_file_path if include_sensitive else None,
                 "file_size_bytes": d.file_size_bytes,
                 "record_count": d.record_count,
                 "covered_geo_count": d.covered_geo_count,

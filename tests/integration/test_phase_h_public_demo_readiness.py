@@ -156,3 +156,60 @@ def test_h_prepare_public_demo_db_script_isolated_clean_counts(tmp_path: Path):
         assert conn.execute("SELECT COUNT(*) FROM agent_conversations").fetchone()[0] == 0
     finally:
         conn.close()
+
+
+def test_h5_prepare_public_demo_db_refuses_protected_sqlite_and_backups():
+    from scripts.prepare_public_demo_db import _assert_safe_target_database
+
+    with pytest.raises(RuntimeError, match="prophecy_dev.db"):
+        _assert_safe_target_database("sqlite:///./prophecy_dev.db")
+    with pytest.raises(RuntimeError, match="backups/"):
+        _assert_safe_target_database("sqlite:///./backups/prophecy_dev_pre_d4_1.db")
+
+
+def test_h5_official_datasets_redacts_reviewer_email_and_local_path_for_non_privileged(client: TestClient):
+    from backend.app.db.models import OfficialDataset
+
+    analyst_h = _login(client, "analyst@prophecy.ai", "ProphecyAnalyst!2026")
+    viewer_h = _login(client, "viewer@prophecy.ai", "ProphecyViewer!2026")
+
+    with SessionLocal() as db:
+        ds = db.query(OfficialDataset).filter(OfficialDataset.dataset_key == "lgd_states_uts_master").one()
+        orig_email = ds.approved_by_email
+        ds.approved_by_email = "reviewer@prophecy.ai"
+        db.commit()
+        ds_key = ds.dataset_key
+
+    try:
+        anon_ds = next(x for x in client.get("/api/v1/system/official-datasets").json()["datasets"] if x["dataset_key"] == ds_key)
+        assert anon_ds["approved_by_email"] is None
+        assert anon_ds["local_file_path"] is None
+
+        view_ds = next(x for x in client.get("/api/v1/system/official-datasets", headers=viewer_h).json()["datasets"] if x["dataset_key"] == ds_key)
+        assert view_ds["approved_by_email"] is None
+        assert view_ds["local_file_path"] is None
+
+        auth_ds = next(x for x in client.get("/api/v1/system/official-datasets", headers=analyst_h).json()["datasets"] if x["dataset_key"] == ds_key)
+        assert auth_ds["approved_by_email"] == "reviewer@prophecy.ai"
+        assert auth_ds["local_file_path"] == "data/national/states_and_uts.csv"
+    finally:
+        with SessionLocal() as db:
+            ds = db.query(OfficialDataset).filter(OfficialDataset.dataset_key == ds_key).one()
+            ds.approved_by_email = orig_email
+            db.commit()
+
+
+def test_h5_agent_history_blocks_anonymous_cross_visitor_listing(client: TestClient):
+    q = client.post("/api/v1/agent/query", json={"query": "Private anonymous visitor query H5"})
+    assert q.status_code == 200
+    sid = q.json()["session_id"]
+
+    # Calling /history anonymously without session_id must NOT expose anonymous queries
+    anon_all = client.get("/api/v1/agent/history")
+    assert anon_all.status_code == 200
+    assert anon_all.json()["items"] == []
+
+    # Calling /history with the caller's own session_id still works
+    own_sess = client.get(f"/api/v1/agent/history?session_id={sid}")
+    assert own_sess.status_code == 200
+    assert any("Private anonymous visitor query H5" in i["user_query"] for i in own_sess.json()["items"])

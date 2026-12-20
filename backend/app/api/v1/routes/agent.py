@@ -173,13 +173,19 @@ def get_agent_history(
     db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_optional_user),
 ):
+    if current_user is None and not session_id:
+        # Never expose global anonymous visitor query prompts when no session_id is supplied.
+        return {"items": []}
+
     q = db.query(AgentConversation)
     if session_id:
         q = q.filter(AgentConversation.session_id == session_id)
-    if current_user is not None:
-        q = q.filter((AgentConversation.user_id == current_user.id) | (AgentConversation.user_id.is_(None)))
+        if current_user is not None:
+            q = q.filter((AgentConversation.user_id == current_user.id) | (AgentConversation.user_id.is_(None)))
+        else:
+            q = q.filter(AgentConversation.user_id.is_(None))
     else:
-        q = q.filter(AgentConversation.user_id.is_(None))
+        q = q.filter(AgentConversation.user_id == current_user.id)
 
     rows = q.order_by(desc(AgentConversation.created_at)).limit(limit).all()
     return {

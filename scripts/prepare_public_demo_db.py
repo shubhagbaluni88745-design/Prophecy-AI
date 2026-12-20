@@ -44,6 +44,24 @@ from ml_engine.anomaly.detector import run_anomaly_detection
 from ml_engine.valuation.trainer import train_valuation_models
 
 
+def _assert_safe_target_database(db_url: str) -> None:
+    """Blocks accidental execution against local development prophecy_dev.db or backups."""
+    low = (db_url or "").strip().lower()
+    if low.startswith("sqlite"):
+        raw_path = db_url.split("///", 1)[-1] if "///" in db_url else db_url.replace("sqlite://", "", 1)
+        target_path = (ROOT / raw_path).resolve() if not Path(raw_path).is_absolute() else Path(raw_path).resolve()
+        protected_dev = (ROOT / "prophecy_dev.db").resolve()
+        backups_dir = (ROOT / "backups").resolve()
+        if target_path == protected_dev or target_path.name.lower() == "prophecy_dev.db":
+            raise RuntimeError(
+                "Refusing to mutate protected local prophecy_dev.db. Set DATABASE_URL to a separate target database."
+            )
+        if backups_dir in target_path.parents:
+            raise RuntimeError(
+                "Refusing to mutate database under backups/. Set DATABASE_URL to a separate target database."
+            )
+
+
 def prepare_demo_database(train_models: bool = True) -> Dict[str, Any]:
     """
     Populates an already-migrated target database (`alembic upgrade head`) with:
@@ -53,6 +71,7 @@ def prepare_demo_database(train_models: bool = True) -> Dict[str, Any]:
       - Zero private dev users/passwords, zero quarantine dumps, zero dev audit logs
     """
     settings = get_settings()
+    _assert_safe_target_database(settings.DATABASE_URL)
     if settings.is_production_like:
         for weak_var in ("DEMO_ADMIN_PASSWORD", "DEMO_ANALYST_PASSWORD", "DEMO_VIEWER_PASSWORD"):
             val = (os.getenv(weak_var) or "").strip()
@@ -60,21 +79,25 @@ def prepare_demo_database(train_models: bool = True) -> Dict[str, Any]:
                 raise RuntimeError(f"Refusing to run with hardcoded development password in {weak_var}.")
 
     with SessionLocal() as db:
-        geo_summary = seed_geography_and_sources(db)
-        demo_summary = seed_synthetic_demo_data(db)
+        try:
+            geo_summary = seed_geography_and_sources(db)
+            demo_summary = seed_synthetic_demo_data(db)
 
-        train_summary = None
-        if train_models:
-            existing_prod = (
-                db.query(ModelRegistry)
-                .filter(ModelRegistry.engine_type == "valuation", ModelRegistry.status == "production")
-                .first()
-            )
-            if not existing_prod:
-                train_summary = train_valuation_models(db)
-            run_anomaly_detection(db)
+            train_summary = None
+            if train_models:
+                existing_prod = (
+                    db.query(ModelRegistry)
+                    .filter(ModelRegistry.engine_type == "valuation", ModelRegistry.status == "production")
+                    .first()
+                )
+                if not existing_prod:
+                    train_summary = train_valuation_models(db)
+                run_anomaly_detection(db)
 
-        cov = compute_d3_geographic_and_state_coverage(db)
+            cov = compute_d3_geographic_and_state_coverage(db)
+        except Exception:
+            db.rollback()
+            raise
         counts = {
             "states": db.query(func.count(State.id)).scalar() or 0,
             "districts": db.query(func.count(District.id)).scalar() or 0,
