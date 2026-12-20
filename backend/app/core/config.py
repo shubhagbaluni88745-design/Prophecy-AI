@@ -37,9 +37,13 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
     RATE_LIMIT_DEFAULT: str = "120/minute"
     RATE_LIMIT_AGENT: str = "25/minute"
+    RATE_LIMIT_AUTH: str = "20/minute"
 
     # Database
     DATABASE_URL: str = f"sqlite:///{(BASE_DIR / 'prophecy_dev.db').as_posix()}"
+    DB_POOL_SIZE: int = 3
+    DB_MAX_OVERFLOW: int = 5
+    DB_POOL_RECYCLE_SECONDS: int = 1800
 
     # MLflow & Artifacts
     MLFLOW_TRACKING_URI: str = f"sqlite:///{(BASE_DIR / 'mlflow.db').as_posix()}"
@@ -147,3 +151,17 @@ def validate_runtime_security(settings: Settings) -> List[str]:
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def resolve_artifact_path(raw_path: Optional[str]) -> Optional[Path]:
+    """Resolves a ModelRegistry artifact path locally, falling back to MODEL_ARTIFACTS_DIR by basename."""
+    if not raw_path:
+        return None
+    direct = Path(raw_path)
+    if direct.exists():
+        return direct
+    basename = Path(str(raw_path).replace("\\", "/")).name
+    if not basename:
+        return direct
+    fallback = Path(get_settings().MODEL_ARTIFACTS_DIR) / basename
+    return fallback if fallback.exists() else direct

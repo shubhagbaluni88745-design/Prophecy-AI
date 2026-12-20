@@ -95,6 +95,7 @@ export function App() {
   const [initialUrlState] = useState(readUrlGeoState);
   const [active, setActive] = useState<NavModule>(initialUrlState.active);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [betaBannerDismissed, setBetaBannerDismissed] = useState(false);
   const [geo, setGeo] = useState<GeoHierarchy | null>(null);
   const [compareIds, setCompareIds] = useState<number[]>([]);
   const [navScope, setNavScope] = useState<NavigateScope>(initialUrlState.scope);
@@ -441,8 +442,8 @@ export function App() {
         </nav>
 
         <div className="p-3 border-t border-slate-800 text-[11px] text-slate-400 space-y-1">
-          <div className="font-medium text-slate-300">Pilot: Delhi NCR</div>
-          <div>India-wide hierarchy ready</div>
+          <div className="font-medium text-slate-300">89 Cities | Beta Demo</div>
+          <div>Synthetic baseline + official macro indices</div>
         </div>
       </aside>
 
@@ -507,6 +508,30 @@ export function App() {
         </header>
 
         <main id="main-content" className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">
+          {!betaBannerDismissed && (
+            <div
+              role="region"
+              aria-label="Public Demo Notice"
+              className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-100 flex items-start justify-between gap-3"
+            >
+              <div>
+                <span className="font-semibold text-amber-300">Public Beta Demo (₹0 Hosting):</span>{" "}
+                Unit-level valuations and NCR locality trends run on a{" "}
+                <span className="font-medium">synthetic demonstration baseline</span>;{" "}
+                <span className="font-medium">0/89 cities</span> currently hold verified property-level model readiness
+                (RBI DBIE &amp; MoSPI are aggregate official series only, and scenario simulations are hypothetical).
+                Anonymous browsing is read-only, and initial API responses after idle may take 30–60s.
+              </div>
+              <button
+                type="button"
+                onClick={() => setBetaBannerDismissed(true)}
+                className="text-amber-300 hover:text-amber-100 shrink-0 p-0.5 rounded"
+                aria-label="Dismiss public beta notice"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
           <ErrorBoundary>
             <Suspense
               fallback={

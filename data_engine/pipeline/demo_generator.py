@@ -1,5 +1,6 @@
 import hashlib
 import math
+import os
 from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List
 
@@ -282,30 +283,40 @@ def seed_geography_and_sources(db: Session) -> Dict[str, int]:
         if not demo_src.source_attribution:
             demo_src.source_attribution = "PROPHECY Internal Synthetic Demonstration Generator (non-live test data)"
 
-    # Seed initial users (admin, analyst, viewer) if none exist
+    # Seed initial users (admin, analyst, viewer) safely:
+    # In production/staging, refuse hardcoded dev passwords and require explicit strong env overrides.
     if db.query(User).count() == 0:
-        db.add_all(
-            [
+        runtime_settings = get_settings()
+        is_prod = runtime_settings.is_production_like
+        dev_defaults = {
+            "admin": "ProphecyAdmin!2026",
+            "analyst": "ProphecyAnalyst!2026",
+            "viewer": "ProphecyViewer!2026",
+        }
+        seed_specs = [
+            ("admin@prophecy.ai", "Prophecy Platform Admin", "admin", "DEMO_ADMIN_PASSWORD"),
+            ("analyst@prophecy.ai", "NCR Market Analyst", "analyst", "DEMO_ANALYST_PASSWORD"),
+            ("viewer@prophecy.ai", "Read-Only Reviewer", "viewer", "DEMO_VIEWER_PASSWORD"),
+        ]
+        users_to_add = []
+        for email_addr, full_name, role_name, env_var in seed_specs:
+            env_pwd = (os.getenv(env_var) or "").strip()
+            if is_prod:
+                if not env_pwd or len(env_pwd) < 12 or env_pwd == dev_defaults[role_name]:
+                    continue
+                chosen_pwd = env_pwd
+            else:
+                chosen_pwd = env_pwd or dev_defaults[role_name]
+            users_to_add.append(
                 User(
-                    email="admin@prophecy.ai",
-                    full_name="Prophecy Platform Admin",
-                    hashed_password=hash_password("ProphecyAdmin!2026"),
-                    role="admin",
-                ),
-                User(
-                    email="analyst@prophecy.ai",
-                    full_name="NCR Market Analyst",
-                    hashed_password=hash_password("ProphecyAnalyst!2026"),
-                    role="analyst",
-                ),
-                User(
-                    email="viewer@prophecy.ai",
-                    full_name="Read-Only Reviewer",
-                    hashed_password=hash_password("ProphecyViewer!2026"),
-                    role="viewer",
-                ),
-            ]
-        )
+                    email=email_addr,
+                    full_name=full_name,
+                    hashed_password=hash_password(chosen_pwd),
+                    role=role_name,
+                )
+            )
+        if users_to_add:
+            db.add_all(users_to_add)
 
     # Import verified official RBI All-India HPI (Base 2022-23=100) & MoHUA Metro Reference Networks (is_synthetic=False)
     rbi_src = db.query(DataSource).filter(DataSource.slug == "rbi_dbie").first()

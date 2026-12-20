@@ -6,6 +6,7 @@ import numpy as np
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from backend.app.core.config import resolve_artifact_path
 from backend.app.db.models import (
     Anomaly,
     City,
@@ -135,7 +136,7 @@ def evaluate_model_drift_and_health(
         trained_city_ids: List[int] = list((m.feature_schema_json or {}).get("trained_city_ids") or [])
 
         if m.engine_type == "valuation":
-            artifact_path = Path(m.artifact_path) if m.artifact_path else None
+            artifact_path = resolve_artifact_path(m.artifact_path)
             artifact_ok = bool(artifact_path and artifact_path.exists())
             if artifact_ok:
                 try:

@@ -7,6 +7,7 @@ import shap
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from backend.app.core.config import resolve_artifact_path
 from backend.app.db.models import (
     City,
     DataSource,
@@ -169,9 +170,9 @@ def _get_production_valuation_bundle(db: Session):
     )
     if not prod_model:
         raise RuntimeError("No validated production valuation model is available. Run model training first.")
-    artifact_path = Path(prod_model.artifact_path)
-    if not artifact_path.exists():
-        raise RuntimeError(f"Model artifact missing at {artifact_path}")
+    artifact_path = resolve_artifact_path(prod_model.artifact_path)
+    if not artifact_path or not artifact_path.exists():
+        raise RuntimeError(f"Model artifact missing at {prod_model.artifact_path}")
     bundle = joblib.load(artifact_path)
     return prod_model, bundle
 

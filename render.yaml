@@ -1,0 +1,68 @@
+# Render Free Tier Deployment Blueprint — PROPHECY AI Backend (DEMO / BETA)
+# Native Python 3.12 runtime on Render Free Plan (₹0 / $0 monthly)
+# Do NOT scale above 1 worker or enable in-process APScheduler on free 512MB RAM instances.
+
+services:
+  - type: web
+    name: prophecy-ai-api
+    runtime: python
+    plan: free
+    region: singapore
+    branch: main
+    buildCommand: >-
+      python -m pip install --upgrade pip &&
+      pip install --no-cache-dir -r requirements.txt
+    startCommand: >-
+      alembic upgrade head &&
+      exec uvicorn backend.app.main:app --host 0.0.0.0 --port ${PORT:-10000} --workers 1
+    healthCheckPath: /health
+    autoDeploy: false
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: APP_NAME
+        value: "PROPHECY AI"
+      - key: APP_VERSION
+        value: "1.0.0-beta"
+      - key: APP_ENV
+        value: "production"
+      - key: LOG_LEVEL
+        value: "INFO"
+      - key: API_V1_PREFIX
+        value: "/api/v1"
+      - key: CORS_ORIGINS
+        value: "https://prophecy-ai.pages.dev"
+      - key: ENABLE_API_DOCS
+        value: "false"
+      - key: MAX_REQUEST_BODY_BYTES
+        value: "2097152"
+      - key: AUTO_SEED_DEMO
+        value: "false"
+      - key: ALLOW_SYNTHETIC_DEMO_DATA
+        value: "true"
+      - key: ENABLE_SCHEDULER
+        value: "false"
+      - key: AUTOMATION_SCHEDULER_MODE
+        value: "disabled"
+      - key: DB_POOL_SIZE
+        value: "3"
+      - key: DB_MAX_OVERFLOW
+        value: "5"
+      - key: DB_POOL_RECYCLE_SECONDS
+        value: "1800"
+      - key: RATE_LIMIT_DEFAULT
+        value: "60/minute"
+      - key: RATE_LIMIT_AGENT
+        value: "15/minute"
+      - key: RATE_LIMIT_AUTH
+        value: "15/minute"
+      - key: LLM_PROVIDER
+        value: "none"
+      - key: DATABASE_URL
+        sync: false
+      - key: SECRET_KEY
+        generateValue: true
+      - key: PREVIEW_TOKEN_SIGNING_KEY
+        generateValue: true
+      - key: MLFLOW_TRACKING_URI
+        value: "sqlite:///./mlflow.db"

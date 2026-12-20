@@ -4,6 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from backend.app.api.deps import get_current_user, record_audit_log
+from backend.app.core.config import get_settings
+from backend.app.core.rate_limit import limiter
 from backend.app.core.security import (
     create_access_token,
     create_refresh_token,
@@ -17,9 +19,15 @@ from backend.app.db.session import get_db
 from backend.app.schemas.api import RefreshTokenRequest, TokenResponse, UserLoginRequest, UserRegisterRequest
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
+_settings = get_settings()
+
+
+def _auth_rate_limit() -> str:
+    return "1000/minute" if _settings.APP_ENV.strip().lower() in {"test", "testing"} else _settings.RATE_LIMIT_AUTH
 
 
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+@limiter.limit(_auth_rate_limit)
 def register(payload: UserRegisterRequest, request: Request, db: Session = Depends(get_db)):
     email = payload.email.strip().lower()
     if "@" not in email or "." not in email.split("@")[-1]:
@@ -47,6 +55,7 @@ def register(payload: UserRegisterRequest, request: Request, db: Session = Depen
 
 
 @router.post("/login", response_model=TokenResponse)
+@limiter.limit(_auth_rate_limit)
 def login(payload: UserLoginRequest, request: Request, db: Session = Depends(get_db)):
     email = payload.email.strip().lower()
     user = db.query(User).filter(User.email == email).first()
@@ -67,6 +76,7 @@ def login(payload: UserLoginRequest, request: Request, db: Session = Depends(get
 
 
 @router.post("/refresh", response_model=TokenResponse)
+@limiter.limit(_auth_rate_limit)
 def refresh_token(payload: RefreshTokenRequest, request: Request, db: Session = Depends(get_db)):
     try:
         data = decode_token(payload.refresh_token)

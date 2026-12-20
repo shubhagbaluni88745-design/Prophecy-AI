@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, func
 from sqlalchemy.orm import Session
 
-from backend.app.api.deps import record_audit_log, require_roles
+from backend.app.api.deps import get_optional_user, record_audit_log, require_roles
 from backend.app.core.config import get_settings
 from backend.app.db.models import (
     AcquisitionAttempt,
@@ -61,8 +61,12 @@ router = APIRouter(prefix="/system", tags=["System Health & Reliability"])
 
 
 @router.get("/data-health")
-def get_data_health(db: Session = Depends(get_db)):
+def get_data_health(
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_optional_user),
+):
     trust_report = compute_data_trust_and_provenance_report(db)
+    include_raw = bool(current_user is not None and current_user.role in {"analyst", "admin"})
     runs = (
         db.query(IngestionRun, DataSource)
         .join(DataSource, IngestionRun.source_id == DataSource.id)
@@ -105,7 +109,7 @@ def get_data_health(db: Session = Depends(get_db)):
                 "check_name": q.check_name,
                 "severity": q.severity,
                 "details": q.details,
-                "raw_payload": q.raw_payload_json,
+                "raw_payload": q.raw_payload_json if include_raw else None,
                 "created_at": q.created_at.isoformat(),
             }
             for q in quarantined
@@ -120,7 +124,11 @@ def get_model_health(
 ):
     settings = get_settings()
     report = evaluate_model_drift_and_health(db, engine_type_filter=engine_type)
-    report["mlflow_tracking_uri"] = settings.MLFLOW_TRACKING_URI
+    if settings.is_production_like:
+        scheme = (settings.MLFLOW_TRACKING_URI or "").split(":", 1)[0] or "configured"
+        report["mlflow_tracking_uri"] = f"{scheme} (redacted)"
+    else:
+        report["mlflow_tracking_uri"] = settings.MLFLOW_TRACKING_URI
     report["mlflow_experiment_name"] = settings.MLFLOW_EXPERIMENT_NAME
     return report
 

@@ -8,14 +8,22 @@ from backend.app.core.config import get_settings
 settings = get_settings()
 
 connect_args = {}
+engine_kwargs = {"pool_pre_ping": True, "future": True}
 if settings.DATABASE_URL.startswith("sqlite"):
     connect_args = {"check_same_thread": False}
+else:
+    engine_kwargs.update(
+        {
+            "pool_size": settings.DB_POOL_SIZE,
+            "max_overflow": settings.DB_MAX_OVERFLOW,
+            "pool_recycle": settings.DB_POOL_RECYCLE_SECONDS,
+        }
+    )
 
 engine = create_engine(
     settings.DATABASE_URL,
     connect_args=connect_args,
-    pool_pre_ping=True,
-    future=True,
+    **engine_kwargs,
 )
 
 if settings.DATABASE_URL.startswith("sqlite"):
